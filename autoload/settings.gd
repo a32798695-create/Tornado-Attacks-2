@@ -9,9 +9,17 @@ extends Node
 ## the Mobile renderer, High/Ultra request Forward+. The renderer can only change at startup, so
 ## we write it to `user://renderer_override.cfg` (wired through
 ## `application/config/project_settings_override`) and ask for a restart.
+##
+## Live application: besides the root viewport, Settings keeps every Camera3D, Environment,
+## DirectionalLight3D and Viewport it is told about (`register_*`) and re-applies the preset to
+## them whenever it changes. It also watches the root viewport and automatically applies the
+## preset to whatever camera / WorldEnvironment becomes current there (scene changes, camera rigs).
+
+signal preferences_changed   ## audio / controls / HUD preference changed (not graphics)
 
 const SAVE_PATH := "user://settings.cfg"
 const RENDERER_OVERRIDE_PATH := "user://renderer_override.cfg"
+const WATCH_INTERVAL := 0.5
 
 ## Preset table. Keys are the contract — subsystems read them by name.
 const PRESETS := {
@@ -65,9 +73,31 @@ var invert_y: bool = false
 var show_fps: bool = false
 var first_launch: bool = true
 
+var _cameras: Array[Camera3D] = []
+var _lights: Array[DirectionalLight3D] = []
+var _viewports: Array[Viewport] = []
+var _environments: Array[WeakRef] = []
+var _watched_camera_id: int = 0
+var _watched_env_id: int = 0
+var _watch_timer: float = 0.0
+var _save_pending: float = -1.0
+
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	load_settings()
+
+
+func _process(delta: float) -> void:
+	if _save_pending >= 0.0:
+		_save_pending -= delta
+		if _save_pending < 0.0:
+			save_settings()
+	_watch_timer -= delta
+	if _watch_timer > 0.0:
+		return
+	_watch_timer = WATCH_INTERVAL
+	_watch_root_viewport()
 
 
 ## Read a graphics value of the current preset.
@@ -89,7 +119,7 @@ func set_preset(new_preset: int, save := true) -> void:
 	Engine.physics_ticks_per_second = int(q(&"physics_ticks"))
 	Engine.max_physics_steps_per_frame = 4 if preset == GameConst.QualityPreset.LOW else 8
 	_write_renderer_override()
-	apply_viewport(get_viewport())
+	apply_all()
 	if save:
 		save_settings()
 	Events.quality_changed.emit(preset)
@@ -102,21 +132,44 @@ func get_running_renderer() -> String:
 
 ## True when the chosen preset wants a different renderer than the one running (restart needed).
 func needs_restart() -> bool:
-	return get_running_renderer() != str(q(&"renderer")) and get_running_renderer() != "gl_compatibility"
+	var running := get_running_renderer()
+	if running == "" or running == "gl_compatibility" or running == "dummy":
+		return false
+	return running != str(q(&"renderer"))
+
+
+## Restarting the process is possible on desktop and Android; iOS apps must be reopened by the user.
+func can_restart_automatically() -> bool:
+	return not OS.has_feature("ios") and not OS.has_feature("web")
+
+
+## Quits and relaunches the game with the same command line (renderer override takes effect).
+func restart_game() -> void:
+	save_settings()
+	if can_restart_automatically():
+		OS.set_restart_on_exit(true, OS.get_cmdline_args())
+	get_tree().quit()
 
 
 func is_forward_plus() -> bool:
 	return get_running_renderer() == "forward_plus"
 
 
+# ------------------------------------------------------------------ application to the engine
 func apply_viewport(vp: Viewport) -> void:
 	if vp == null:
 		return
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	vp.scaling_3d_scale = float(q(&"render_scale"))
+	var scale := float(q(&"render_scale"))
+	if scale < 0.999 and preset >= GameConst.QualityPreset.HIGH:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+		vp.fsr_sharpness = 0.3
+	else:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = scale
 	vp.msaa_3d = int(q(&"msaa")) as Viewport.MSAA
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q(&"fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = bool(q(&"taa")) and is_forward_plus()
+	vp.use_debanding = preset >= GameConst.QualityPreset.HIGH and is_forward_plus()
 	vp.mesh_lod_threshold = float(q(&"lod_threshold"))
 	vp.texture_mipmap_bias = float(q(&"mipmap_bias"))
 	vp.anisotropic_filtering_level = int(q(&"anisotropy")) as Viewport.AnisotropicFiltering
@@ -140,6 +193,8 @@ func apply_environment(env: Environment) -> void:
 	if fplus:
 		RenderingServer.environment_set_volumetric_fog_volume_size(maxi(int(q(&"volumetric_fog_size")), 32), 64)
 		env.ssr_max_steps = 48 if preset == GameConst.QualityPreset.ULTRA else 32
+		env.ssao_radius = 1.2
+		env.ssao_intensity = 1.6 if preset == GameConst.QualityPreset.ULTRA else 1.2
 
 
 func apply_directional_light(light: DirectionalLight3D) -> void:
@@ -148,14 +203,224 @@ func apply_directional_light(light: DirectionalLight3D) -> void:
 	light.shadow_enabled = bool(q(&"shadows"))
 	light.directional_shadow_max_distance = maxf(float(q(&"shadow_distance")), 1.0)
 	light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if preset <= GameConst.QualityPreset.MEDIUM else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	light.shadow_blur = 1.5 if preset == GameConst.QualityPreset.ULTRA else 1.0
 
 
+## Sets the camera far plane to the preset's view distance. A camera that must see further
+## (e.g. the menu camera watching a tornado on the horizon) can carry `set_meta(&"min_far", metres)`.
 func apply_camera(cam: Camera3D) -> void:
 	if cam == null:
 		return
-	cam.far = float(q(&"view_distance"))
+	cam.far = maxf(float(q(&"view_distance")), float(cam.get_meta(&"min_far", 0.0)))
 
 
+## Re-applies the current preset to the root viewport and everything registered.
+func apply_all() -> void:
+	var root := get_viewport()
+	apply_viewport(root)
+	_prune_registered()
+	for vp in _viewports:
+		apply_viewport(vp)
+	for cam in _cameras:
+		apply_camera(cam)
+	for light in _lights:
+		apply_directional_light(light)
+	for w in _environments:
+		apply_environment(w.get_ref() as Environment)
+	if root != null:
+		var cam := root.get_camera_3d()
+		if cam != null:
+			apply_camera(cam)
+		var w3d := root.find_world_3d()
+		if w3d != null and w3d.environment != null:
+			apply_environment(w3d.environment)
+
+
+## Keep this camera's `far` in sync with the preset (applied immediately).
+func register_camera(cam: Camera3D) -> void:
+	if cam == null or _cameras.has(cam):
+		return
+	_cameras.append(cam)
+	apply_camera(cam)
+
+
+## Keep this sun/moon light's shadow settings in sync with the preset (applied immediately).
+func register_light(light: DirectionalLight3D) -> void:
+	if light == null or _lights.has(light):
+		return
+	_lights.append(light)
+	apply_directional_light(light)
+
+
+## Keep this Environment's fog/SSR/SSAO/glow in sync with the preset (applied immediately).
+func register_environment(env: Environment) -> void:
+	if env == null:
+		return
+	for w in _environments:
+		if w.get_ref() == env:
+			return
+	_environments.append(weakref(env))
+	apply_environment(env)
+
+
+## Keep a SubViewport's scaling/AA/LOD in sync with the preset (applied immediately).
+func register_viewport(vp: Viewport) -> void:
+	if vp == null or _viewports.has(vp):
+		return
+	_viewports.append(vp)
+	apply_viewport(vp)
+
+
+func _prune_registered() -> void:
+	for i in range(_cameras.size() - 1, -1, -1):
+		if not is_instance_valid(_cameras[i]):
+			_cameras.remove_at(i)
+	for i in range(_lights.size() - 1, -1, -1):
+		if not is_instance_valid(_lights[i]):
+			_lights.remove_at(i)
+	for i in range(_viewports.size() - 1, -1, -1):
+		if not is_instance_valid(_viewports[i]):
+			_viewports.remove_at(i)
+	for i in range(_environments.size() - 1, -1, -1):
+		if _environments[i].get_ref() == null:
+			_environments.remove_at(i)
+
+
+## Applies the preset once to each new current camera / environment of the root viewport.
+func _watch_root_viewport() -> void:
+	var root := get_viewport()
+	if root == null:
+		return
+	var cam := root.get_camera_3d()
+	var cam_id := cam.get_instance_id() if cam != null else 0
+	if cam_id != _watched_camera_id:
+		_watched_camera_id = cam_id
+		if cam != null:
+			apply_camera(cam)
+	var w3d := root.find_world_3d()
+	var env: Environment = w3d.environment if w3d != null else null
+	var env_id := env.get_instance_id() if env != null else 0
+	if env_id != _watched_env_id:
+		_watched_env_id = env_id
+		if env != null:
+			apply_environment(env)
+
+
+# ------------------------------------------------------------------ presentation helpers (UI)
+func get_preset_name(p: int) -> String:
+	return GameConst.QUALITY_NAMES[clampi(p, 0, GameConst.QUALITY_NAMES.size() - 1)]
+
+
+func get_renderer_display_name(renderer: String) -> String:
+	match renderer:
+		"forward_plus":
+			return "Forward+"
+		"mobile":
+			return "Mobile"
+		"gl_compatibility":
+			return "Compatibility"
+	return renderer
+
+
+## Human-readable (Russian) list of what a preset changes — shown on the preset cards.
+func get_preset_summary(p: int) -> Array[String]:
+	var out: Array[String] = []
+	out.append("Разрешение 3D: %d %%" % roundi(float(q_for(&"render_scale", p)) * 100.0))
+	out.append("Текстуры: %d px" % int(q_for(&"texture_size", p)))
+	if bool(q_for(&"shadows", p)):
+		out.append("Тени: %d, до %d м" % [int(q_for(&"shadow_size", p)), int(q_for(&"shadow_distance", p))])
+	else:
+		out.append("Тени: выкл.")
+	var fog_size := int(q_for(&"volumetric_fog_size", p))
+	out.append("Объёмный туман: %s" % (("да (%d)" % fog_size) if bool(q_for(&"volumetric_fog", p)) else "нет"))
+	var refl: Array[String] = []
+	if bool(q_for(&"ssr", p)):
+		refl.append("SSR")
+	if bool(q_for(&"ssao", p)):
+		refl.append("SSAO")
+	out.append("Отражения/AO: %s" % (" + ".join(refl) if not refl.is_empty() else "нет"))
+	out.append("Дальность: %d м · LOD %.1f" % [int(q_for(&"view_distance", p)), float(q_for(&"lod_threshold", p))])
+	out.append("Кварталов вокруг: %d" % int(q_for(&"chunk_radius", p)))
+	out.append("Мелкие объекты: %d %%" % roundi(float(q_for(&"prop_density", p)) * 100.0))
+	out.append("Частицы: %d %% · дождь %d" % [roundi(float(q_for(&"particle_scale", p)) * 100.0), int(q_for(&"rain_particles", p))])
+	out.append("Обломки (физика): %d" % int(q_for(&"max_debris", p)))
+	out.append("Рэгдоллы: %d" % int(q_for(&"max_ragdolls", p)))
+	out.append("Пешеходы / машины: %d / %d" % [int(q_for(&"npc_count", p)), int(q_for(&"traffic_count", p))])
+	out.append("Физика: %d Гц" % int(q_for(&"physics_ticks", p)))
+	out.append("Рендер: %s" % get_renderer_display_name(str(q_for(&"renderer", p))))
+	return out
+
+
+## Short one-line description of a preset (subtitle on the preset cards).
+func get_preset_tagline(p: int) -> String:
+	match p:
+		GameConst.QualityPreset.LOW:
+			return "Слабые телефоны, экономия батареи"
+		GameConst.QualityPreset.MEDIUM:
+			return "Баланс для большинства устройств"
+		GameConst.QualityPreset.HIGH:
+			return "Флагманы: туман, SSAO, тени"
+	return "Максимум: SSR, мягкие тени, 400 обломков"
+
+
+# ------------------------------------------------------------------ preferences
+## channel: &"master", &"sfx", &"ambience", &"ui". Applies immediately, saves shortly after.
+func set_volume(channel: StringName, value: float) -> void:
+	var v := clampf(value, 0.0, 1.0)
+	match channel:
+		&"master":
+			master_volume = v
+		&"sfx":
+			sfx_volume = v
+		&"ambience":
+			ambience_volume = v
+		&"ui":
+			ui_volume = v
+		_:
+			push_warning("Settings.set_volume: unknown channel %s" % channel)
+			return
+	Events.audio_settings_changed.emit()
+	preferences_changed.emit()
+	save_settings_deferred()
+
+
+func get_volume(channel: StringName) -> float:
+	match channel:
+		&"master":
+			return master_volume
+		&"sfx":
+			return sfx_volume
+		&"ambience":
+			return ambience_volume
+		&"ui":
+			return ui_volume
+	return 1.0
+
+
+func set_look_sensitivity(value: float) -> void:
+	look_sensitivity = clampf(value, 0.1, 4.0)
+	preferences_changed.emit()
+	save_settings_deferred()
+
+
+func set_invert_y(value: bool) -> void:
+	invert_y = value
+	preferences_changed.emit()
+	save_settings_deferred()
+
+
+func set_show_fps(value: bool) -> void:
+	show_fps = value
+	preferences_changed.emit()
+	save_settings_deferred()
+
+
+## Coalesces rapid changes (slider drags) into one disk write.
+func save_settings_deferred(delay: float = 0.6) -> void:
+	_save_pending = delay
+
+
+# ------------------------------------------------------------------ recommendation
 ## Heuristic first-launch recommendation (Agent 8 may refine with a micro-benchmark).
 func detect_recommended_preset() -> int:
 	var adapter := RenderingServer.get_video_adapter_name().to_lower()
@@ -166,12 +431,14 @@ func detect_recommended_preset() -> int:
 		if cores >= 8:
 			return GameConst.QualityPreset.MEDIUM
 		return GameConst.QualityPreset.LOW
-	if adapter.contains("llvmpipe") or adapter.contains("swiftshader"):
+	if adapter.contains("llvmpipe") or adapter.contains("swiftshader") or adapter.contains("lavapipe"):
 		return GameConst.QualityPreset.LOW
 	return GameConst.QualityPreset.HIGH if cores >= 8 else GameConst.QualityPreset.MEDIUM
 
 
+# ------------------------------------------------------------------ persistence
 func save_settings() -> void:
+	_save_pending = -1.0
 	var cfg := ConfigFile.new()
 	cfg.set_value("graphics", "preset", preset)
 	cfg.set_value("audio", "master", master_volume)
@@ -182,7 +449,9 @@ func save_settings() -> void:
 	cfg.set_value("controls", "invert_y", invert_y)
 	cfg.set_value("debug", "show_fps", show_fps)
 	cfg.set_value("meta", "first_launch", false)
-	cfg.save(SAVE_PATH)
+	var err := cfg.save(SAVE_PATH)
+	if err != OK:
+		push_warning("Settings: cannot save %s (error %d)" % [SAVE_PATH, err])
 
 
 func load_settings() -> void:
@@ -193,11 +462,11 @@ func load_settings() -> void:
 		set_preset(preset, true)
 		return
 	first_launch = bool(cfg.get_value("meta", "first_launch", false))
-	master_volume = float(cfg.get_value("audio", "master", 1.0))
-	sfx_volume = float(cfg.get_value("audio", "sfx", 1.0))
-	ambience_volume = float(cfg.get_value("audio", "ambience", 1.0))
-	ui_volume = float(cfg.get_value("audio", "ui", 0.8))
-	look_sensitivity = float(cfg.get_value("controls", "look_sensitivity", 1.0))
+	master_volume = clampf(float(cfg.get_value("audio", "master", 1.0)), 0.0, 1.0)
+	sfx_volume = clampf(float(cfg.get_value("audio", "sfx", 1.0)), 0.0, 1.0)
+	ambience_volume = clampf(float(cfg.get_value("audio", "ambience", 1.0)), 0.0, 1.0)
+	ui_volume = clampf(float(cfg.get_value("audio", "ui", 0.8)), 0.0, 1.0)
+	look_sensitivity = clampf(float(cfg.get_value("controls", "look_sensitivity", 1.0)), 0.1, 4.0)
 	invert_y = bool(cfg.get_value("controls", "invert_y", false))
 	show_fps = bool(cfg.get_value("debug", "show_fps", false))
 	set_preset(int(cfg.get_value("graphics", "preset", GameConst.QualityPreset.MEDIUM)), false)

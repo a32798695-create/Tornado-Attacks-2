@@ -3,10 +3,12 @@ extends Node
 ## OWNER: Agent 1 (Core / HUD). Consumers: Agent 6 (player, vehicles, camera).
 ##
 ## * Movement: `get_move_vector()` → Vector2 (x = right, y = forward), length ≤ 1.
-## * Look: `consume_look_delta()` → accumulated pixels since last call (touch drag / mouse).
+## * Look: `consume_look_delta()` → accumulated pixels since last call (touch drag / mouse / right stick).
 ## * Buttons: plain InputMap actions (`jump`, `sprint`, `interact`, `toggle_camera`, `horn`,
 ##   `handbrake`, `pause`, `accelerate`, `brake`). Touch buttons call `press_action()/release_action()`.
 ## * Vehicle pedals/steering from touch: `steer_axis`, `throttle_axis` (−1..1) written by the HUD.
+## * `context` follows the player automatically through Events (spawn, vehicle, knock-down, death);
+##   the player may also set it directly.
 
 enum Context { MENU, ON_FOOT, IN_VEHICLE, KNOCKED_DOWN, DEAD }
 
@@ -16,6 +18,7 @@ var context: int = Context.MENU:
 	set(value):
 		if context != value:
 			context = value
+			reset_touch()
 			context_changed.emit(value)
 
 ## Virtual joystick vector written by the touch HUD (Agent 1).
@@ -25,7 +28,12 @@ var steer_axis: float = 0.0
 var throttle_axis: float = 0.0
 var _look_accum: Vector2 = Vector2.ZERO
 var mouse_captured: bool = false
+## Gamepad right-stick look speed in "pixels" per second at full deflection.
+var pad_look_speed: float = 900.0
+## Actions currently held down by touch buttons (released together by `reset_touch()`).
+var _touch_held := {}
 
+const PAD_LOOK_DEADZONE := 0.15
 
 ## Input actions are registered in code (keeps project.godot readable). action -> [keycodes]
 const KEY_BINDINGS := {
@@ -46,6 +54,14 @@ const PAD_BUTTONS := {
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_ensure_actions()
+	Events.player_spawned.connect(func(_p: Node3D) -> void: context = Context.ON_FOOT)
+	Events.player_entered_vehicle.connect(func(_v: Node3D) -> void: context = Context.IN_VEHICLE)
+	Events.player_exited_vehicle.connect(func(_v: Node3D) -> void: context = Context.ON_FOOT)
+	Events.player_knocked_down.connect(func() -> void:
+		if context != Context.DEAD:
+			context = Context.KNOCKED_DOWN)
+	Events.player_recovered.connect(_on_player_recovered)
+	Events.player_died.connect(func(_cause: StringName) -> void: context = Context.DEAD)
 
 
 func _ensure_actions() -> void:
@@ -55,11 +71,13 @@ func _ensure_actions() -> void:
 		for key: Key in KEY_BINDINGS[action]:
 			var ev := InputEventKey.new()
 			ev.physical_keycode = key
-			InputMap.action_add_event(action, ev)
+			if not InputMap.action_has_event(action, ev):
+				InputMap.action_add_event(action, ev)
 	for action: StringName in PAD_BUTTONS:
 		var jb := InputEventJoypadButton.new()
 		jb.button_index = PAD_BUTTONS[action]
-		InputMap.action_add_event(action, jb)
+		if not InputMap.action_has_event(action, jb):
+			InputMap.action_add_event(action, jb)
 	var axes := {&"move_left": [JOY_AXIS_LEFT_X, -1.0], &"move_right": [JOY_AXIS_LEFT_X, 1.0],
 		&"move_forward": [JOY_AXIS_LEFT_Y, -1.0], &"move_back": [JOY_AXIS_LEFT_Y, 1.0],
 		&"accelerate": [JOY_AXIS_TRIGGER_RIGHT, 1.0], &"brake": [JOY_AXIS_TRIGGER_LEFT, 1.0]}
@@ -67,7 +85,17 @@ func _ensure_actions() -> void:
 		var jm := InputEventJoypadMotion.new()
 		jm.axis = axes[action][0]
 		jm.axis_value = axes[action][1]
-		InputMap.action_add_event(action, jm)
+		if not InputMap.action_has_event(action, jm):
+			InputMap.action_add_event(action, jm)
+
+
+func _process(delta: float) -> void:
+	if context == Context.MENU or get_tree().paused:
+		return
+	var rs := Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
+	if rs.length() > PAD_LOOK_DEADZONE:
+		var k := (rs.length() - PAD_LOOK_DEADZONE) / (1.0 - PAD_LOOK_DEADZONE)
+		_look_accum += rs.normalized() * k * k * pad_look_speed * delta
 
 
 func get_move_vector() -> Vector2:
@@ -105,19 +133,58 @@ func consume_look_delta() -> Vector2:
 
 
 func press_action(action: StringName) -> void:
+	_touch_held[action] = true
 	Input.action_press(action)
 
 
 func release_action(action: StringName) -> void:
+	_touch_held.erase(action)
 	Input.action_release(action)
 
 
+## Short programmatic tap of an action: held for ~0.1 s so both `_process` and
+## `_physics_process` consumers see `is_action_just_pressed`.
+func tap_action(action: StringName) -> void:
+	Input.action_press(action)
+	get_tree().create_timer(0.1, true, false, true).timeout.connect(func() -> void:
+		if not _touch_held.has(action):
+			Input.action_release(action))
+
+
+## Clears every touch-driven axis and releases held touch buttons (pause, context switch…).
+func reset_touch() -> void:
+	touch_move = Vector2.ZERO
+	steer_axis = 0.0
+	throttle_axis = 0.0
+	_look_accum = Vector2.ZERO
+	for action: StringName in _touch_held.keys():
+		Input.action_release(action)
+	_touch_held.clear()
+
+
+## True when the on-screen touch controls should be shown (phones/tablets, touchscreens, `--touch`).
+func use_touch_controls() -> bool:
+	if OS.has_feature("mobile") or DisplayServer.is_touchscreen_available():
+		return true
+	return GameState.debug_args.has("touch")
+
+
 func set_mouse_captured(captured: bool) -> void:
-	mouse_captured = captured
-	if not OS.has_feature("mobile"):
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
+	mouse_captured = captured and not OS.has_feature("mobile")
+	if not OS.has_feature("mobile") and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if mouse_captured else Input.MOUSE_MODE_VISIBLE
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and mouse_captured:
-		add_look_delta(event.relative)
+		add_look_delta((event as InputEventMouseMotion).relative)
+
+
+func _on_player_recovered() -> void:
+	if context == Context.DEAD:
+		return
+	var p := GameState.player
+	if is_instance_valid(p) and p.has_method(&"is_in_vehicle") and bool(p.call(&"is_in_vehicle")):
+		context = Context.IN_VEHICLE
+	else:
+		context = Context.ON_FOOT

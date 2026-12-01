@@ -90,7 +90,7 @@ res://
 | `Settings` | autoload/settings.gd | A1 | `q(key)`, `set_preset(p)`, `apply_viewport/environment/directional_light/camera`, `needs_restart()`, громкости/чувствительность |
 | `GameState` | autoload/game_state.gd | A1 | `start_new_game()`, `go_to_main_menu()`, `set_paused()`, `end_session(victory)`, `player`, `focus_node`, `active_camera`, `stats`, debug-аргументы |
 | `PlayerInput` | autoload/player_input.gd | A1 | `get_move_vector()`, `get_steer()`, `get_throttle()`, `consume_look_delta()`, `press_action()`, `context` |
-| `Assets` | autoload/assets.gd | A3 | `get_mesh(id, variant)`, `get_collision_shape(id)`, `get_collision_transform(id)`, `get_material(id)`, `build_building(spec)`, `build_vehicle(type, color)`, `build_humanoid(seed)`, `instantiate_tornado_visual()`, `add_box()` |
+| `Assets` | autoload/assets.gd | A3 | `get_mesh(id, variant)`, `get_mesh_lod(id, lod)`, `build_vehicle_wreck(type, color)`, `get_collision_shape(id)`, `get_collision_transform(id)`, `get_material(id)`, `build_building(spec)`, `build_vehicle(type, color)`, `build_humanoid(seed)`, `instantiate_tornado_visual()`, `add_box()` |
 | `WorldIndex` | autoload/world_index.gd | A2 | `get_buildings_in_radius`, `get_protection_at`, `find_nearest_shelter`, `get_prop_fields_in_radius`, `building_states`, `loaded_chunks` |
 | `Wind` | autoload/wind.gd | A5 | `get_wind(pos)`, `get_ambient_wind`, `set_ambient(dir, speed, gusts)`, `register_source/unregister_source`, `get_nearest_source`, `storm_intensity` |
 | `Disaster` | autoload/disaster.gd | A5 | `start_session()`, `phase`, `elapsed`, `get_phase_progress()`, `force_phase()`, `time_scale` |
@@ -201,7 +201,8 @@ func get_prop_count() -> int
 `@export vehicle_type: StringName`, `@export paint_color: Color`, `@export parked: bool`,
 `set_controls(throttle, steer, brake, handbrake)`, `enter(driver) -> bool`, `exit() -> Vector3`,
 `has_driver()`, `driver`, `is_drivable()`, `set_lights(on)`, `honk(duration)`, `apply_debris_hit()`,
-`wreck()`, `get_speed_kmh()`. Используется игроком и ИИ (A7) одинаково.
+`wreck()`, `is_wrecked()`, `get_speed_kmh()`, `get_seat_transform() -> Transform3D` (мировая поза водителя).
+Используется игроком и ИИ (A7) одинаково. Водитель сам прячет/усаживает своё тело по `get_seat_transform()`.
 
 ### `HumanoidRig` (A7) — `res://ai/humanoid/humanoid_rig.tscn`
 Процедурная анимация без скелета (части тела из `Assets.build_humanoid`) + физический рэгдолл

@@ -712,6 +712,18 @@ func darken_by_noise(noise: FastNoiseLite, strength: float, tint: Color) -> void
 			s.c[i] = Color(lerpf(c.r, lt.r, t), lerpf(c.g, lt.g, t), lerpf(c.b, lt.b, t), c.a)
 
 
+## Wind bend weight (uv2.x) from vertex height: pow(clamp(y / height), exponent). Keeps uv2.y
+## (per-primitive flutter weight). Used by tree generators after building.
+func set_bend_from_height(height: float, exponent: float) -> void:
+	for key: StringName in _order:
+		var s: Surf = _surfs[key]
+		if s.uv2.size() != s.v.size():
+			continue
+		for i in s.v.size():
+			var w := pow(clampf(s.v[i].y / maxf(height, 0.01), 0.0, 1.0), exponent)
+			s.uv2[i] = Vector2(w, s.uv2[i].y)
+
+
 ## Removes a surface (wrecks have no glass).
 func drop_surface(key: StringName) -> void:
 	if _surfs.has(key):

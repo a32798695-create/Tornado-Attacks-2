@@ -441,7 +441,8 @@ func _recycle_one() -> bool:
 
 func _retire(info: BodyInfo) -> void:
 	var b := info.body
-	if (info.settled or info.rest_frozen) and b.global_position.y < 6.0:
+	var landed := b.global_position.y < 4.0 and b.linear_velocity.length_squared() < 2.25
+	if (info.settled or info.rest_frozen or landed) and b.global_position.y < 6.0:
 		add_remnant(info.id, b.global_transform, info.scale)
 	release(b)
 
@@ -521,13 +522,14 @@ func _physics_process(delta: float) -> void:
 		if want_ccd != info.ccd:
 			info.ccd = want_ccd
 			b.continuous_cd = want_ccd
-		var hold := info.hold_wind * 0.8
+		# leaky settle timer: a passing gust delays settling instead of restarting it
+		var hold := info.hold_wind * 0.9
 		if speed2 < SETTLE_SPEED * SETTLE_SPEED and w.length_squared() < hold * hold and info.ballistic_until < _time:
 			info.settle_t += dt
 			if info.settle_t > SETTLE_TIME:
 				_freeze(info, false)
 		else:
-			info.settle_t = 0.0
+			info.settle_t = maxf(info.settle_t - dt * (2.0 if speed2 > 4.0 else 0.5), 0.0)
 			if b.sleeping and w.length_squared() > info.hold_wind * info.hold_wind:
 				b.sleeping = false
 

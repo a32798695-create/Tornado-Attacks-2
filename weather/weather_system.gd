@@ -24,7 +24,11 @@ const SUN_AZIMUTH_DEG := 135.0          ## to-sun direction in the XZ plane (x =
 const CLOUD_BASE := 750.0               ## m, storm cloud base used for wall-cloud geometry
 const WALL_CLOUD_RADIUS := 700.0        ## m
 const VIRTUAL_STORM_DISTANCE := 1800.0  ## mesocyclone distance before a tornado exists
-const LAYERS_BY_QUALITY: Array[int] = [1, 2, 4, 6]
+const LAYERS_BY_QUALITY: Array[int] = [1, 2, 4, 6]       ## Mobile renderer, sub-pass clouds
+const FULL_RES_LAYERS: Array[int] = [2, 2, 3, 4]         ## Forward+, clouds in the full-res pass
+const SKY_QUARTER := 0
+const SKY_HALF := 1
+const SKY_FULL := 2
 const PREVAILING_WIND := Vector3(0.8, 0.0, -0.6)
 
 @export var menu_mode := false
@@ -69,7 +73,7 @@ var _t_wind_speed := 2.8
 var _t_wind_gusts := 0.9
 
 var _snap_pending := false
-var _sky_half_res := false
+var _sky_mode := -1
 var _noise_size := 0
 var _cam: Camera3D = null
 var _tornado: Node3D = null
@@ -234,6 +238,7 @@ func _build_rain_curtain() -> void:
 	add_child(rain_curtain)
 
 
+## Seamless noise generated synchronously (no async placeholder frames), mipmapped for the horizon.
 func _make_noise_textures(tex_size: int) -> void:
 	var fbm := FastNoiseLite.new()
 	fbm.seed = 1337
@@ -241,12 +246,6 @@ func _make_noise_textures(tex_size: int) -> void:
 	fbm.frequency = 5.0 / float(tex_size)
 	fbm.fractal_type = FastNoiseLite.FRACTAL_FBM
 	fbm.fractal_octaves = 5
-	var fbm_tex := NoiseTexture2D.new()
-	fbm_tex.width = tex_size
-	fbm_tex.height = tex_size
-	fbm_tex.seamless = true
-	fbm_tex.generate_mipmaps = true
-	fbm_tex.noise = fbm
 	var cell := FastNoiseLite.new()
 	cell.seed = 4711
 	cell.noise_type = FastNoiseLite.TYPE_CELLULAR
@@ -254,34 +253,51 @@ func _make_noise_textures(tex_size: int) -> void:
 	cell.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
 	cell.fractal_type = FastNoiseLite.FRACTAL_FBM
 	cell.fractal_octaves = 2
-	var cell_tex := NoiseTexture2D.new()
-	cell_tex.width = tex_size
-	cell_tex.height = tex_size
-	cell_tex.seamless = true
-	cell_tex.generate_mipmaps = true
-	cell_tex.noise = cell
-	sky_material.set_shader_parameter(&"noise_fbm", fbm_tex)
-	sky_material.set_shader_parameter(&"noise_cell", cell_tex)
+	sky_material.set_shader_parameter(&"noise_fbm", _noise_texture(fbm, tex_size))
+	sky_material.set_shader_parameter(&"noise_cell", _noise_texture(cell, tex_size))
 
 
-## The sky shader is authored with quarter-res clouds (Low); Medium and up get a half-res variant.
-func _sky_shader(half_res: bool) -> Shader:
+static func _noise_texture(noise: FastNoiseLite, tex_size: int) -> ImageTexture:
+	var img := noise.get_seamless_image(tex_size, tex_size, false, false, 0.1, true)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## The sky shader is authored with quarter-res sub-pass clouds (Low); SKY_HALF patches the half-res
+## sub-pass in (Mobile Medium+), SKY_FULL evaluates the clouds in the main pass (Forward+).
+func _sky_shader(mode: int) -> Shader:
 	var base := load(SKY_SHADER_PATH) as Shader
-	if not half_res or base == null:
+	if base == null or mode == SKY_QUARTER:
 		return base
 	var s := Shader.new()
-	s.code = base.code.replace("#define SKY_HALF_RES 0", "#define SKY_HALF_RES 1")
+	if mode == SKY_FULL:
+		s.code = base.code.replace("#define SKY_FULL_RES 0", "#define SKY_FULL_RES 1")
+	else:
+		s.code = base.code.replace("#define SKY_HALF_RES 0", "#define SKY_HALF_RES 1")
 	return s
+
+
+## Fresh Sky resource (drops any cached radiance / sub-pass state after a quality change).
+func _new_sky(radiance: Sky.RadianceSize) -> void:
+	sky = Sky.new()
+	sky.sky_material = sky_material
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky.radiance_size = radiance
+	environment.sky = sky
 
 
 func _apply_quality() -> void:
 	var sq := clampi(int(Settings.q(&"sky_quality")), 0, LAYERS_BY_QUALITY.size() - 1)
-	var half := sq >= 1
-	if sky_material.shader == null or half != _sky_half_res:
-		_sky_half_res = half
-		sky_material.shader = _sky_shader(half)
-	sky_material.set_shader_parameter(&"layers", LAYERS_BY_QUALITY[sq])
-	sky.radiance_size = Sky.RADIANCE_SIZE_64 if sq <= 1 else Sky.RADIANCE_SIZE_128
+	var mode := SKY_QUARTER
+	if Settings.is_forward_plus():
+		mode = SKY_FULL
+	elif sq >= 1:
+		mode = SKY_HALF
+	if sky_material.shader == null or mode != _sky_mode:
+		_sky_mode = mode
+		sky_material.shader = _sky_shader(mode)
+	sky_material.set_shader_parameter(&"layers", FULL_RES_LAYERS[sq] if mode == SKY_FULL else LAYERS_BY_QUALITY[sq])
+	_new_sky(Sky.RADIANCE_SIZE_64 if sq <= 1 else Sky.RADIANCE_SIZE_128)
 	var tex_size := 256 if sq <= 1 else 512
 	if tex_size != _noise_size:
 		_noise_size = tex_size
@@ -513,8 +529,8 @@ func _update_lights() -> void:
 			travel = Vector3(-fd.x, -absf(fd.y) - 0.6, -fd.z)
 		fill_light.global_basis = Basis.looking_at(travel.normalized(), Vector3.FORWARD if absf(travel.normalized().y) > 0.99 else Vector3.UP)
 	environment.tonemap_exposure = lerpf(1.0, 1.3, sky_storm)
-	environment.adjustment_saturation = lerpf(1.05, 0.8, sky_storm)
-	environment.adjustment_contrast = lerpf(1.0, 1.06, sky_storm)
+	environment.adjustment_saturation = lerpf(1.05, 0.85, sky_storm)
+	environment.adjustment_contrast = 1.0
 
 
 func _update_fog() -> void:
@@ -536,6 +552,7 @@ func _update_fog() -> void:
 	environment.fog_height_density = 0.06 * rain_amount * sky_storm
 	if environment.volumetric_fog_enabled:
 		var vlen := lerpf(96.0, 160.0, sky_storm)
+		environment.volumetric_fog_sky_affect = 0.0   # the sky shader draws its own haze
 		environment.volumetric_fog_density = lerpf(0.0015, 0.008, sky_storm) * (1.0 + rain_amount * 0.4)
 		environment.volumetric_fog_albedo = Color(0.88, 0.9, 0.95).lerp(Color(0.62, 0.66, 0.65), sky_storm)
 		environment.volumetric_fog_emission = _fog_color

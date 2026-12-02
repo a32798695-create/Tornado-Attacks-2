@@ -242,7 +242,6 @@ func _physics_process(delta: float) -> void:
 			wind_a.global_position = player.global_position if not player.is_knocked_down() else wind_a.global_position
 			var ws := clampf((_t - 13.0) * 12.0, 0.0, 44.0)
 			wind_a.set(&"speed", ws)
-			wind_b.set(&"speed", clampf((_t - 13.0) * 15.0, 0.0, 90.0))
 			if not _stagger_logged and player.effective_wind.length() > 24.0:
 				_stagger_logged = true
 				_check("stagger", player.stagger > 0.2 and not player.is_knocked_down(), "effective wind %.1f m/s → stagger=%.2f" % [player.effective_wind.length(), player.stagger])
@@ -276,6 +275,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _track_car_b() -> void:
+	if _step < 9:
+		wind_b.set(&"speed", clampf((_t - 13.0) * 15.0, 0.0, 90.0))
 	if not car_b.sleeping:
 		_b_woke = true
 	if _b_slide_wind < 0.0 and _b_max_disp > 0.5:
@@ -283,6 +284,8 @@ func _track_car_b() -> void:
 		print("RUN_LOG suv starts sliding at t=%.2f wind=%.1f m/s" % [_t, _b_slide_wind])
 	if _b_start == Vector3.ZERO and _t > 0.5:
 		_b_start = car_b.global_position
+	if _t > 1.0 and _t < 1.1 and not car_b.sleeping:
+		print("RUN_LOG note: far SUV awake at t=%.2f" % _t)
 	if _b_start != Vector3.ZERO:
 		_b_max_disp = maxf(_b_max_disp, Vector2(car_b.global_position.x - _b_start.x, car_b.global_position.z - _b_start.z).length())
 		_b_max_height = maxf(_b_max_height, car_b.global_position.y - _b_start.y)

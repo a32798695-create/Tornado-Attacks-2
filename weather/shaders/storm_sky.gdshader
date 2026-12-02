@@ -3,15 +3,20 @@ shader_type sky;
 // The two noise textures are generated at runtime (NoiseTexture2D) by the WeatherSystem.
 //
 // Passes
-//  * cloud sub-pass (quarter res; half res when SKY_HALF_RES is 1 — WeatherSystem patches the
-//    define for High/Ultra): layered cloud slab, `layers` steps (Settings sky_quality tier).
+//  * cloud sub-pass (Mobile renderer): quarter res by default, half res when WeatherSystem patches
+//    SKY_HALF_RES to 1 (Medium+): layered cloud slab, `layers` steps (sky_quality tier).
+//  * Forward+ (SKY_FULL_RES 1): clouds are evaluated directly in the full-res pass (fewer layers),
+//    no sub-pass dependency.
 //  * full-res pass: background gradient, sun, storm structure (wall cloud, rain shafts, bright
-//    horizon gap), composites the cloud buffer, horizon haze toward the fog colour.
+//    horizon gap), composites the clouds, horizon haze toward the fog colour.
 //  * radiance cubemap: analytic, texture-free approximation so reflection updates stay cheap.
 
 #define SKY_HALF_RES 0
+#define SKY_FULL_RES 0
 
-#if SKY_HALF_RES
+#if SKY_FULL_RES
+// clouds rendered in the main pass
+#elif SKY_HALF_RES
 render_mode use_half_res_pass;
 #define CLOUD_PASS AT_HALF_RES_PASS
 #define CLOUD_BUFFER HALF_RES_COLOR
@@ -79,8 +84,8 @@ vec3 cloud_color(float den, float lit_sun, float lit_sky, float wall, vec3 d, ve
 	vec3 calm_shade = vec3(0.52, 0.57, 0.66);
 	vec3 calm = mix(calm_shade, mix(sun_color, vec3(1.0), 0.6) * 1.2, lit_sun);
 	calm += sun_color * (1.0 - den) * pow(max(dot(d, L), 0.0), 6.0) * 0.8 * sun_visibility;
-	vec3 dark = mix(vec3(0.026, 0.029, 0.033), vec3(0.020, 0.036, 0.027), green);
-	vec3 light = mix(vec3(0.10, 0.108, 0.115), vec3(0.080, 0.115, 0.092), green);
+	vec3 dark = mix(vec3(0.042, 0.046, 0.052), vec3(0.034, 0.058, 0.044), green);
+	vec3 light = mix(vec3(0.15, 0.162, 0.172), vec3(0.122, 0.17, 0.138), green);
 	vec3 st = mix(dark, light, lit_sky) + sun_color * lit_sun * 0.12;
 	vec3 c = mix(calm, st, storm);
 	c *= 1.0 - wall * 0.55;
@@ -90,7 +95,7 @@ vec3 cloud_color(float den, float lit_sun, float lit_sky, float wall, vec3 d, ve
 vec3 sky_background(vec3 d, float gapf, float flash) {
 	float h = max(d.y, 0.0);
 	vec3 calm = mix(vec3(0.55, 0.70, 0.92), vec3(0.12, 0.30, 0.72), pow(h, 0.5));
-	vec3 st = mix(vec3(0.12, 0.135, 0.13), vec3(0.03, 0.034, 0.038), pow(h, 0.35));
+	vec3 st = mix(vec3(0.14, 0.155, 0.15), vec3(0.045, 0.05, 0.056), pow(h, 0.35));
 	st *= mix(vec3(1.0), vec3(0.85, 1.12, 0.92), green);
 	vec3 c = mix(calm, st, storm);
 	// light breaking through far behind the storm, opposite the mesocyclone
@@ -154,6 +159,21 @@ vec4 render_clouds(vec3 d, vec3 L, float wall, float gapf, float flash) {
 	return vec4(acc * fade, (1.0 - trans) * fade);
 }
 
+// Background + sun + clouds (premultiplied rgb, coverage alpha) + rain shafts + horizon haze.
+vec3 compose_sky(vec3 d, vec3 L, vec4 c, float gapf, float flash, float toward, vec2 dh, float hz) {
+	vec3 col = sky_background(d, gapf, flash) + sun_light(d, L) * (1.0 - c.a);
+	col = col * (1.0 - c.a) + c.rgb;
+	// rain shafts hanging under the core
+	float shaft_zone = smoothstep(0.25, 0.9, toward) * (1.0 - smoothstep(0.0, 0.25, d.y)) * storm;
+	if (shaft_zone > 0.001) {
+		float streak = texture(noise_fbm, dh * 2.7 + vec2(cloud_time * 0.003, 0.0)).r;
+		col = mix(col, fog_color * 0.9, shaft_zone * (0.35 + 0.65 * streak) * 0.75);
+	}
+	// horizon haze converging on the fog colour (matches the depth fog on the ground)
+	col = mix(col, fog_color, hz);
+	return mix(col, fog_color, smoothstep(0.0, 0.08, -d.y));
+}
+
 void sky() {
 	vec3 d = normalize(EYEDIR);
 	vec3 L = LIGHT0_ENABLED ? normalize(LIGHT0_DIRECTION) : normalize(vec3(-0.5, 0.7, 0.5));
@@ -174,23 +194,17 @@ void sky() {
 		vec3 col = mix(bg, avg, cov) + sun_light(d, L) * (1.0 - cov) * 0.1;
 		col = mix(col, fog_color, hz);
 		COLOR = col;
-	} else if (CLOUD_PASS) {
-		vec4 c = render_clouds(d, L, wall, gapf, flash);
-		COLOR = c.rgb;
-		ALPHA = c.a;
 	} else {
-		vec4 c = CLOUD_BUFFER;
-		vec3 col = sky_background(d, gapf, flash) + sun_light(d, L) * (1.0 - c.a);
-		col = col * (1.0 - c.a) + c.rgb;
-		// rain shafts hanging under the core
-		float shaft_zone = smoothstep(0.25, 0.9, toward) * (1.0 - smoothstep(0.0, 0.25, d.y)) * storm;
-		if (shaft_zone > 0.001) {
-			float streak = texture(noise_fbm, dh * 2.7 + vec2(cloud_time * 0.003, 0.0)).r;
-			col = mix(col, fog_color * 0.9, shaft_zone * (0.35 + 0.65 * streak) * 0.75);
+#if SKY_FULL_RES
+		COLOR = compose_sky(d, L, render_clouds(d, L, wall, gapf, flash), gapf, flash, toward, dh, hz);
+#else
+		if (CLOUD_PASS) {
+			vec4 cc = render_clouds(d, L, wall, gapf, flash);
+			COLOR = cc.rgb;
+			ALPHA = cc.a;
+		} else {
+			COLOR = compose_sky(d, L, CLOUD_BUFFER, gapf, flash, toward, dh, hz);
 		}
-		// horizon haze converging on the fog colour (matches the depth fog on the ground)
-		col = mix(col, fog_color, hz);
-		col = mix(col, fog_color, smoothstep(0.0, 0.08, -d.y));
-		COLOR = col;
+#endif
 	}
 }

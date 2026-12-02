@@ -12,6 +12,7 @@ const TestObserver := preload("res://tools/tests/agent4_test_observer.gd")
 const TORNADO_SCENE := preload("res://tornado/tornado.tscn")
 const DIRECTOR_SCENE := preload("res://tornado/tornado_director.tscn")
 const DESTRUCTION_SCENE := preload("res://destruction/destruction_manager.tscn")
+const PathAI := preload("res://tornado/tornado_path_ai.gd")
 
 const TEST_VMAX := 105.0
 const TEST_CORE := 45.0
@@ -23,6 +24,7 @@ const ROWS: Array[float] = [-90.0, -50.0, 30.0, 70.0]
 const OBSERVER_POS := Vector3(150.0, 0.0, 105.0)
 const REPORT_FRAMES: Array[int] = [150, 300, 450, 600, 750, 880]
 const SWATH_FRAME := 760
+const ROPE_OUT_FRAME := 700
 
 var _frame := 0
 var _tornado: Tornado
@@ -82,6 +84,8 @@ func _ready() -> void:
 	_tornado.set_profile(TEST_VMAX, TEST_CORE)
 	_tornado.set_manual_motion(Vector3(TEST_SPEED, 0.0, 0.0))
 	_tornado.begin_formation(0.5)
+	_simulate_path_ai()
+	_simulate_growth()
 	print("RUN_LOG setup buildings=%d props=%d vehicles=%d budget=%d preset=%d" % [_buildings.size(), _field.call(&"get_prop_count"), _vehicles.size(), Pools.get_budget(), Settings.preset])
 
 
@@ -110,6 +114,8 @@ func _physics_process(_delta: float) -> void:
 			print("RUN_LOG director catch_up spawned=%s stage=%s | menu spawned=%s visual_only=%s wind_source=%s dist_cam=%.0f influence=%.0f" % [ct != null, ct.stage if ct != null else -1, mt != null, mt.visual_only if mt != null else false, mt_registered, mt.global_position.distance_to(GameState.active_camera.global_position) if mt != null else -1.0, mt.get_influence_radius() if mt != null else -1.0])
 			_catchup_director.queue_free()
 			_menu_director.queue_free()
+		ROPE_OUT_FRAME:
+			_tornado.begin_dissipation(4.0)
 		SWATH_FRAME:
 			_spawn_swath_probe()
 		SWATH_FRAME + 30:
@@ -180,12 +186,91 @@ func _report() -> void:
 	if _frame == REPORT_FRAMES[REPORT_FRAMES.size() - 1]:
 		var dt := _director.get_active_tornado()
 		print("RUN_LOG director final tornado=%s pos=%s heading=%s speed=%.1f core=%.0f vmax_eff=%.1f ef=%d path_changes=%d size_changes=%d" % [dt != null, dt.global_position if dt != null else Vector3.ZERO, dt.get_heading() if dt != null else Vector3.ZERO, dt.get_velocity().length() if dt != null else 0.0, dt.get_core_radius() if dt != null else 0.0, dt.get_effective_vmax() if dt != null else 0.0, dt.get_ef_rating() if dt != null else -1, dt.path.sudden_change_count if dt != null else -1, dt.size_change_count if dt != null else -1])
-		var kd := 0.0
-		for i in 120:
-			var r := 150.0 + float(i) * 5.0
-			if Tornado.profile_ground_speed(r, Tornado.VMAX_PEAK, Tornado.CORE_WEDGE) + 18.0 * Tornado.TRANSLATION_COUPLING >= GameConst.KNOCKDOWN_WIND_SPEED:
-				kd = r
-		print("RUN_LOG mature EF5 (Vmax %.0f, Rc %.0f): knockdown radius (>%.0f m/s, before taper) ~%.0f m, influence %.0f m" % [Tornado.VMAX_PEAK, Tornado.CORE_WEDGE, GameConst.KNOCKDOWN_WIND_SPEED, kd, Tornado.influence_for_core(Tornado.CORE_WEDGE)])
+		for prof in [[Tornado.VMAX_TOUCHDOWN, Tornado.CORE_TOUCHDOWN], [112.0, 100.0], [Tornado.VMAX_PEAK, Tornado.CORE_WEDGE]]:
+			var vm: float = prof[0]
+			var rc: float = prof[1]
+			var infl := Tornado.influence_for_core(rc)
+			var kd := 0.0
+			var car := 0.0
+			for i in 200:
+				var r := rc + float(i) * 5.0
+				var taper := 1.0
+				if r > infl * 0.55:
+					var q := clampf((r - infl * 0.55) / (infl * 0.45), 0.0, 1.0)
+					taper = 1.0 - q * q * (3.0 - 2.0 * q)
+				var v := (Tornado.profile_ground_speed(r, vm, rc) + 18.0 * Tornado.TRANSLATION_COUPLING) * taper
+				if v >= GameConst.KNOCKDOWN_WIND_SPEED:
+					kd = r
+				if v >= 45.0:
+					car = r
+			print("RUN_LOG profile Vmax=%.0f Rc=%.0f influence=%.0f: knockdown(>30 m/s) out to %.0f m, cars pushed(>45 m/s) out to %.0f m (right side, 18 m/s motion)" % [vm, rc, infl, kd, car])
+
+
+# ------------------------------------------------------------------ pure model simulations
+## Full-session ground track (spawn → 300 s active) against a stationary player at the real
+## player spawn: speed limits, sudden changes, stalls/loops, world bounds, closest approach.
+func _simulate_path_ai() -> void:
+	var rng := RandomNumberGenerator.new()
+	var player := CityLayout.get_player_spawn()
+	var lim := GameConst.WORLD_HALF_EXTENT
+	var totals := [0, 0, 0]
+	var worst_edge := INF
+	var max_speed := 0.0
+	var max_dev := 0.0
+	var closest := INF
+	var spawn_min := INF
+	var spawn_max := 0.0
+	var edge_turns := 0
+	for run in 6:
+		rng.seed = 1000 + run
+		var pos := TornadoDirector.pick_spawn_position(player, Vector3(0.8, 0.0, -0.6), rng)
+		var d0 := pos.distance_to(player)
+		spawn_min = minf(spawn_min, d0)
+		spawn_max = maxf(spawn_max, d0)
+		var ai := PathAI.new()
+		ai.setup(rng.randi(), pos, player)
+		var motion0 := ai.storm_motion
+		var turned := false
+		var t := 0.0
+		while t < 312.0:
+			var vel := ai.step(0.1, pos, player, 0.6 if t < 12.0 else 1.0)
+			pos = PathAI.clamp_to_world(pos + vel * 0.1)
+			max_speed = maxf(max_speed, vel.length())
+			if ai.mode != PathAI.Mode.LOOP:
+				max_dev = maxf(max_dev, rad_to_deg(absf(ai.storm_motion.signed_angle_to(ai.heading, Vector3.UP))))
+			turned = turned or absf(motion0.signed_angle_to(ai.storm_motion, Vector3.UP)) > 0.01
+			worst_edge = minf(worst_edge, minf(lim - absf(pos.x), lim - absf(pos.z)))
+			closest = minf(closest, Vector2(pos.x - player.x, pos.z - player.z).length())
+			t += 0.1
+		totals[0] += ai.sudden_change_count
+		totals[1] += ai.stall_count
+		totals[2] += ai.loop_count
+		if turned:
+			edge_turns += 1
+	print("RUN_LOG path_ai 6x312s spawn_dist=%.0f..%.0f sudden_changes=%d stalls=%d loops=%d max_speed=%.1f max_heading_vs_storm_motion(no loop)=%.0fdeg storm_turned_at_edge=%d/6 min_edge_dist=%.0f closest_to_static_player=%.0f" % [spawn_min, spawn_max, totals[0], totals[1], totals[2], max_speed, max_dev, edge_turns, worst_edge, closest])
+
+
+## Growth and width events of an unregistered (off-field) tornado over 300 s of active life.
+func _simulate_growth() -> void:
+	var t := TORNADO_SCENE.instantiate() as Tornado
+	t.stage = Tornado.LifeStage.ACTIVE
+	var cmin := INF
+	var cmax := 0.0
+	var v_end := 0.0
+	var c_at := [0.0, 0.0, 0.0]
+	for i in 3000:
+		t.age += 0.1
+		t._advance_profile(0.1)
+		cmin = minf(cmin, t.core_radius)
+		cmax = maxf(cmax, t.core_radius)
+		if i == 0:
+			c_at[0] = t.core_radius
+		elif i == 1500:
+			c_at[1] = t.core_radius
+		v_end = t.vmax
+	c_at[2] = t.core_radius
+	print("RUN_LOG growth 300s: core start=%.0f mid=%.0f end=%.0f range=%.0f..%.0f vmax_end=%.0f size_changes=%d" % [c_at[0], c_at[1], c_at[2], cmin, cmax, v_end, t.size_change_count])
+	t.free()
 
 
 # ------------------------------------------------------------------ damage swath (unloaded chunk)
@@ -303,7 +388,7 @@ func _build_town() -> void:
 		v.name = "Vehicle%d" % i
 		v.set(&"vehicle_type", types[i])
 		v.set(&"paint_color", colors[i])
-		v.position = Vector3(-90.0 + float(i) * 55.0, 0.9, -4.0 if i % 2 == 0 else 4.0)
+		v.position = Vector3(-90.0 + float(i) * 55.0, 0.36, -4.0 if i % 2 == 0 else 4.0)
 		v.rotation.y = PI * 0.5
 		add_child(v)
 		_vehicles.append(v)

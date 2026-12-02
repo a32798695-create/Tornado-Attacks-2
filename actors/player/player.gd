@@ -616,8 +616,13 @@ func _physics_tumble(delta: float) -> void:
 		return
 	if _dead:
 		return
-	var resting := v.length() < 0.9 and tb.angular_velocity.length() < 2.0 and _tumble_on_ground()
-	if effective_wind.length() < GameConst.KNOCKDOWN_WIND_SPEED * RECOVER_WIND_FACTOR and resting:
+	# a body on the ground does not roll like a cylinder: strong damping while grounded, little in the air
+	var grounded := _tumble_on_ground()
+	var calm := effective_wind.length() < GameConst.KNOCKDOWN_WIND_SPEED * RECOVER_WIND_FACTOR
+	tb.angular_damp = 4.0 if grounded else 0.6
+	tb.linear_damp = (1.6 if calm else 0.3) if grounded else 0.05
+	var resting := grounded and v.length() < 0.9 and tb.angular_velocity.length() < 2.0
+	if calm and resting:
 		_rest_time += delta
 	else:
 		_rest_time = 0.0

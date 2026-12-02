@@ -139,6 +139,7 @@ var _player_driven := false
 var _lights_mode := -1
 var _lights_on := false
 var _pending_snap := false
+var _sleep_ticks := 0
 var _wake_requested := false
 var _pending_impulse := Vector3.ZERO
 var _pending_impulse_at := Vector3.ZERO
@@ -321,6 +322,7 @@ func wreck() -> void:
 
 
 func wake_up() -> void:
+	_sleep_ticks = 0
 	if sleeping:
 		sleeping = false
 	_still_time = 0.0
@@ -485,6 +487,14 @@ func _physics_process(delta: float) -> void:
 		_pending_snap = false
 		_snap_to_ground()
 		return
+	if _sleep_ticks > 0:
+		# the teleport of the snap re-activates the body in Jolt: request the sleep a few ticks later
+		_sleep_ticks -= 1
+		if _sleep_ticks == 0 and not has_driver():
+			linear_velocity = Vector3.ZERO
+			angular_velocity = Vector3.ZERO
+			sleeping = true
+		return
 	if sleeping:
 		_wake_timer -= delta
 		if _wake_timer <= 0.0:
@@ -549,7 +559,7 @@ func _snap_to_ground() -> void:
 	angular_velocity = Vector3.ZERO
 	reset_physics_interpolation()
 	_prev_position = global_position
-	sleeping = true
+	_sleep_ticks = 2
 
 
 func _check_wake() -> void:

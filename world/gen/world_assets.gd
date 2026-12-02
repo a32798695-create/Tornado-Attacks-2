@@ -13,6 +13,7 @@ const BASE_MATERIALS: Array[StringName] = [
 	&"asphalt", &"asphalt_wet", &"road_marking", &"sidewalk", &"concrete", &"grass", &"dirt",
 	&"foliage", &"wood", &"wood_dark", &"metal_bare", &"metal_painted", &"roof_metal", &"rubble",
 	&"glass", &"interior_wall", &"floor_wood", &"bark", &"plastic_orange", &"brick_red",
+	&"roof_shingle", &"siding_white", &"siding_blue", &"siding_yellow", &"brick_brown", &"glass_office",
 ]
 ## Derived (tinted) world materials: id -> [base id, multiplicative tint].
 const DERIVED := {

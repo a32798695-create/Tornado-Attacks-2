@@ -162,7 +162,7 @@ func begin_formation(duration: float = GameConst.TORNADO_FORMATION_DURATION) -> 
 	formation = 0.0
 	if not visual_only:
 		_register()
-	Events.tornado_spawned.emit(self)
+		Events.tornado_spawned.emit(self)
 
 
 ## Ground contact (Events.tornado_touchdown). Idempotent.
@@ -174,7 +174,8 @@ func touchdown() -> void:
 	stage = LifeStage.ACTIVE
 	formation = 1.0
 	_touch_t = 0.0
-	Events.tornado_touchdown.emit(self)
+	if not visual_only:
+		Events.tornado_touchdown.emit(self)
 
 
 ## Rope-out stage; emits Events.tornado_dissipated and `finished` when done.
@@ -272,6 +273,11 @@ func get_ef_rating() -> int:
 	if visual_only:
 		return 5
 	return Aero.ef_rating(get_peak_ground_wind())
+
+
+## Current maximum tangential wind incl. formation/rope-out scaling and pulses, m/s.
+func get_effective_vmax() -> float:
+	return _vmax_eff
 
 
 ## Strongest near-ground wind anywhere in the vortex right now, m/s.
@@ -433,7 +439,8 @@ func _advance_profile(delta: float) -> void:
 			_size_timer = _rng.randf_range(SIZE_CHANGE_MIN, SIZE_CHANGE_MAX)
 			_size_factor_target = _rng.randf_range(0.68, 1.32)
 			size_change_count += 1
-			Events.tornado_size_changed.emit(self, clampf(core_base * _size_factor_target, CORE_MIN, CORE_MAX))
+			if not visual_only:
+				Events.tornado_size_changed.emit(self, clampf(core_base * _size_factor_target, CORE_MIN, CORE_MAX))
 		_size_factor = move_toward(_size_factor, _size_factor_target, delta * 0.035)
 	core_radius = clampf(core_base * _size_factor, CORE_MIN, CORE_MAX)
 	# a contracting vortex spins up (angular momentum), an expanding one slows a little
@@ -520,7 +527,8 @@ func _finish_dissipation() -> void:
 	_vmax_eff = 0.0
 	_unregister()
 	_update_visual()
-	Events.tornado_dissipated.emit(self)
+	if not visual_only:
+		Events.tornado_dissipated.emit(self)
 	finished.emit(self)
 
 

@@ -153,7 +153,7 @@ func _build_mesh(parts: Dictionary, s: float) -> void:
 		part_aabbs[b] = place * part_mesh.get_aabb()
 		var to_skel := rest_globals[b] * place
 		for si in part_mesh.get_surface_count():
-			if part_mesh.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+			if part_mesh is ArrayMesh and (part_mesh as ArrayMesh).surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
 				continue
 			var mat := part_mesh.surface_get_material(si)
 			var key: int = mat.get_instance_id() if mat != null else 0
@@ -230,7 +230,7 @@ func _append_surface(bk: Dictionary, arrays: Array, xf: Transform3D, bone: int) 
 		bones.append_array([bone, 0, 0, 0])
 		w.append_array([1.0, 0.0, 0.0, 0.0])
 	var src_i = arrays[Mesh.ARRAY_INDEX]
-	if src_i == null or (src_i as PackedInt32Array).is_empty():
+	if typeof(src_i) != TYPE_PACKED_INT32_ARRAY or src_i.size() == 0:
 		for k in count:
 			idx.append(base + k)
 	else:

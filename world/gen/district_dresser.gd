@@ -324,7 +324,7 @@ static func _service(ctx: ChunkContext, z: Dictionary) -> void:
 	for s: Dictionary in ctx.zones:
 		if s["kind"] != &"shop":
 			continue
-		var own := s["side"] == side
+		var own: bool = s["side"] == side
 		var v := v0 + 1.6 if own else v1 - 1.6
 		var su: float = s["u"]
 		var p := _fp(ctx, side, su + ctx.rng.randf_range(-3.0, 3.0), v)

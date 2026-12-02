@@ -44,6 +44,10 @@ func _ready() -> void:
 	Events.tornado_dissipated.connect(_on_tornado_dissipated)
 
 
+func _exit_tree() -> void:
+	VFXFactory.clear_cache()
+
+
 # =====================================================================================
 # Construction
 # =====================================================================================

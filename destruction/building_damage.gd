@@ -94,14 +94,19 @@ static func stage_of(b: Node3D) -> int:
 
 
 ## Applies a stage through the Building contract (duck-typed) and persists it in WorldIndex.
-static func apply_stage(b: Node3D, uid: String, stage: int, integrity: float) -> void:
+## Sets stage + integrity on the building and WorldIndex. Building.set_damage_stage() may lower
+## integrity further (its own per-stage cap); the value both sides finally agree on is returned.
+static func apply_stage(b: Node3D, uid: String, stage: int, integrity: float) -> float:
 	b.set(&"integrity", integrity)
 	if b.has_method(&"set_damage_stage"):
 		b.call(&"set_damage_stage", stage)
 	else:
 		b.set(&"damage_stage", stage)
+	var integ: Variant = b.get(&"integrity")
+	var final_i := minf(integrity, float(integ)) if integ != null else integrity
 	if uid != "":
-		WorldIndex.set_building_state(uid, stage, integrity)
+		WorldIndex.set_building_state(uid, stage, final_i)
+	return final_i
 
 
 func _refresh_candidates(tornadoes: Array[Tornado]) -> void:
@@ -239,7 +244,11 @@ func _advance(info: BInfo, b: Node3D, stage: int, wind: Vector3, now: float) -> 
 	info.last_change = now
 	if stage >= GameConst.DamageStage.RAZED:
 		info.integrity = 0.0
-	apply_stage(b, info.uid, stage, info.integrity)
+	# Building clears its interior as soon as the roof stage is applied: take the furniture first.
+	var furniture: Array = []
+	if stage == GameConst.DamageStage.ROOF_TORN and b.has_method(&"take_interior_props"):
+		furniture = b.call(&"take_interior_props")
+	info.integrity = apply_stage(b, info.uid, stage, info.integrity)
 	var counts: Array = stats["stage_counts"]
 	counts[stage] += 1
 	Events.building_damaged.emit(b, stage)
@@ -249,7 +258,7 @@ func _advance(info: BInfo, b: Node3D, stage: int, wind: Vector3, now: float) -> 
 		GameConst.DamageStage.WINDOWS_BROKEN:
 			_shatter_windows(b, info, wind)
 		GameConst.DamageStage.ROOF_TORN:
-			_tear_roof(b, info, wind, dist)
+			_tear_roof(b, info, wind, dist, furniture)
 		GameConst.DamageStage.WALLS_COLLAPSED:
 			_collapse_walls(info, wind, dist)
 		GameConst.DamageStage.RAZED:
@@ -281,15 +290,14 @@ func _shatter_windows(b: Node3D, info: BInfo, wind: Vector3) -> void:
 		stats["windows"] += count
 
 
-func _tear_roof(b: Node3D, info: BInfo, wind: Vector3, dist: float) -> void:
+func _tear_roof(b: Node3D, info: BInfo, wind: Vector3, dist: float, props: Array) -> void:
 	var aabb := info.aabb
 	var top := aabb.end.y
 	var desired := clampi(int(aabb.size.x * aabb.size.z / 14.0), 3, 14)
 	var n := DebrisKit.allowance(desired, dist)
 	stats["debris"] += DebrisKit.spawn_burst(DebrisKit.roof_ids(info.construction), n, aabb, top + 0.4, top + 1.8, wind, 6.0, 14.0, _rng)
-	if not b.has_method(&"take_interior_props"):
+	if props.is_empty():
 		return
-	var props: Array = b.call(&"take_interior_props")
 	var fn := DebrisKit.allowance(mini(props.size(), 10), dist)
 	var spawned := 0
 	for e: Dictionary in props:

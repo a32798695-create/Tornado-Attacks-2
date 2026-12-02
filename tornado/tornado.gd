@@ -571,7 +571,15 @@ func _create_visual() -> void:
 	for m: StringName in [&"set_core_radius", &"set_intensity", &"set_formation", &"set_layers", &"set_ground_debris"]:
 		_v_has[m] = visual.has_method(m)
 	_apply_layers()
+	snap_visual()
+
+
+## Pushes the current state to the visual and skips its parameter smoothing
+## (after spawning, catching up to a later phase, or a profile jump).
+func snap_visual() -> void:
 	_update_visual()
+	if visual != null and visual.has_method(&"snap_parameters"):
+		visual.call(&"snap_parameters")
 
 
 func _apply_layers() -> void:

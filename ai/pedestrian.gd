@@ -201,9 +201,14 @@ func is_panicking() -> bool:
 	return _panicked
 
 
-## The director may recycle this pedestrian (never while it is driving a car).
+## The director may recycle this pedestrian (never while it sits in a car, alive or dead).
 func can_despawn() -> bool:
-	return state != State.IN_VEHICLE
+	return state != State.IN_VEHICLE and not (state == State.DEAD and is_instance_valid(_vehicle))
+
+
+## The car this pedestrian died in is gone: it may now be recycled.
+func release_vehicle() -> void:
+	_vehicle = null
 
 
 ## Siren reaction (also detected automatically from Disaster); reacts after the personal delay.

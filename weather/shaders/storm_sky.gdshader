@@ -61,7 +61,8 @@ vec2 deck_uv(vec3 d) {
 	return d.xz / (max(d.y, 0.0) + 0.06);
 }
 
-float cloud_density(vec2 p, float hf) {
+// x = density 0..1, y = raw noise field (drives the lumpy relief of a saturated storm base)
+vec2 cloud_field(vec2 p, float hf) {
 	vec2 q = p + cloud_offset;
 	float base = texture(noise_fbm, q * 0.21).r;
 	float detail = texture(noise_fbm, q * 0.83 + vec2(0.31 + cloud_time * 0.004, 0.57 + hf * 0.11)).r;
@@ -77,16 +78,21 @@ float cloud_density(vec2 p, float hf) {
 	float n = mix(calm_n, storm_n, storm);
 	float soft = mix(0.16, 0.32, storm);
 	float lo = 1.0 - coverage - soft * 0.5;
-	return smoothstep(lo, lo + soft * 1.5, n);
+	return vec2(smoothstep(lo, lo + soft * 1.5, n), n);
 }
 
-vec3 cloud_color(float den, float lit_sun, float lit_sky, float wall, vec3 d, vec3 L) {
+float cloud_density(vec2 p, float hf) {
+	return cloud_field(p, hf).x;
+}
+
+vec3 cloud_color(float den, float lit_sun, float lit_sky, float relief, float wall, vec3 d, vec3 L) {
 	vec3 calm_shade = vec3(0.52, 0.57, 0.66);
 	vec3 calm = mix(calm_shade, mix(sun_color, vec3(1.0), 0.6) * 1.2, lit_sun);
 	calm += sun_color * (1.0 - den) * pow(max(dot(d, L), 0.0), 6.0) * 0.8 * sun_visibility;
 	vec3 dark = mix(vec3(0.042, 0.046, 0.052), vec3(0.034, 0.058, 0.044), green);
 	vec3 light = mix(vec3(0.15, 0.162, 0.172), vec3(0.122, 0.17, 0.138), green);
-	vec3 st = mix(dark, light, lit_sky) + sun_color * lit_sun * 0.12;
+	// storm base: lumpy relief from the noise field keeps a saturated deck textured
+	vec3 st = (mix(dark, light, lit_sky) + sun_color * lit_sun * 0.12) * mix(0.5, 1.5, relief);
 	vec3 c = mix(calm, st, storm);
 	c *= 1.0 - wall * 0.55;
 	return c * sky_light;
@@ -135,14 +141,16 @@ vec4 render_clouds(vec3 d, vec3 L, float wall, float gapf, float flash) {
 		}
 		float hf = (float(i) + 0.5) * inv_n;
 		vec2 pl = p * (1.0 + hf * thick) + vec2(float(i) * 0.137, float(i) * 0.071);
-		float den = cloud_density(pl, hf);
+		vec2 cf = cloud_field(pl, hf);
+		float den = cf.x;
+		float relief = smoothstep(0.22, 0.78, cf.y);
 		den = max(den, wall * (1.0 - hf * 0.5));
 		den *= 1.0 - gapf;
 		if (den > 0.003) {
 			float dl = cloud_density(pl + sun_off, min(hf + 0.3, 1.0));
 			float lit_sun = clamp(1.0 - dl * 0.85 + hf * 0.35, 0.0, 1.0) * sun_up;
 			float lit_sky = clamp(hf * 0.7 + (1.0 - den) * 0.5, 0.0, 1.0);
-			vec3 col = cloud_color(den, lit_sun, lit_sky, wall, d, L);
+			vec3 col = cloud_color(den, lit_sun, lit_sky, relief, wall, d, L);
 			col += vec3(0.8, 0.8, 1.0) * flash * (0.35 + 0.65 * den);
 			float a = 1.0 - exp(-den * sigma * inv_n);
 			acc += trans * a * col;

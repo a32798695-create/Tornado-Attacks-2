@@ -433,7 +433,7 @@ func _build_bolt_mesh(from: Vector3, to: Vector3, cam_pos: Vector3, limit: float
 	var uvs := PackedVector2Array()
 	var idx := PackedInt32Array()
 	var floor_y := GameConst.GROUND_Y + 2.0 if ground_strike else minf(from.y, to.y) - 150.0
-	var main := _channel(from, to, 7, 0.2, floor_y, ground_strike)
+	var main := _channel(from, to, 7, 0.11 if ground_strike else 0.2, floor_y, ground_strike)
 	_add_ribbon(main, cam_pos, 1.0, 0.0, 0.0, 1.0, 1.0, false, verts, cols, uvs, idx)
 	_add_ribbon(main, cam_pos, 1.0, 0.0, 0.0, 1.0, 1.0, true, verts, cols, uvs, idx)
 	var total := from.distance_to(to)

@@ -79,6 +79,8 @@ func _catch_up() -> void:
 	var p := Disaster.phase
 	if p >= GameConst.DisasterPhase.TORNADO_FORMING and p <= GameConst.DisasterPhase.DISSIPATING:
 		_apply_phase(p, true)
+		if tornado != null and is_instance_valid(tornado):
+			tornado.snap_visual()
 
 
 func _on_phase_changed(phase: int, _previous: int) -> void:
@@ -210,3 +212,4 @@ func _spawn_menu_tornado() -> void:
 	tornado.begin_formation(0.1)
 	tornado.touchdown()
 	tornado.set_manual_motion(_menu_right * _menu_dir * menu_drift_speed)
+	tornado.snap_visual()

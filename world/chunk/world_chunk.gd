@@ -15,6 +15,8 @@ var buildings: Array[Building] = []
 var finished := false
 var build_usec := 0
 var unloading := false
+## True while at least one building of this chunk has its furniture built.
+var interiors_on := false
 
 var _ground: MeshInstance3D = null
 var _step := 0
@@ -163,14 +165,25 @@ func apply_quality(prop_density: float, foliage_density: float, view_distance: f
 		parked.set_density(prop_density)
 
 
-func update_interiors(focus: Vector3, radius: float, density: float) -> void:
+## Turns furniture on for buildings within `radius` of `focus`, off elsewhere. Returns false when
+## it stopped at `deadline_usec` after building/freeing an interior (call again later).
+func update_interiors(focus: Vector3, radius: float, density: float, deadline_usec: int) -> bool:
 	var r2 := radius * radius
+	var any := false
 	for b in buildings:
 		if not is_instance_valid(b):
 			continue
 		var p := b.global_position
-		var d2 := Vector2(p.x - focus.x, p.z - focus.z).length_squared()
-		b.set_interior_detail(d2 <= r2, density)
+		var want := Vector2(p.x - focus.x, p.z - focus.z).length_squared() <= r2
+		var was := b.is_interior_built()
+		b.set_interior_detail(want, density)
+		var now := b.is_interior_built()
+		any = any or now
+		if now != was and Time.get_ticks_usec() >= deadline_usec:
+			interiors_on = true
+			return false
+	interiors_on = any
+	return true
 
 
 func get_building_count() -> int:

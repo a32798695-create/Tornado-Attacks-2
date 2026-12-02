@@ -68,6 +68,7 @@ const DRIVER_CRASH_DV := 9.0
 const ALARM_DURATION := 20.0
 const DETAIL_DISTANCE := 70.0
 const ENGINE_AUDIO_DISTANCE := 75.0
+const WEATHER_GROUP := &"weather_system"
 const MAX_DENTS := 14
 
 @export var vehicle_type: StringName = &"sedan"
@@ -212,6 +213,8 @@ func enter(new_driver: Node3D) -> bool:
 	_player_driven = new_driver.is_in_group(GameConst.GROUP_PLAYER)
 	if _player_driven:
 		_dressing.ensure_cockpit()
+		# the generic seat boxes fill the driver's view; the cockpit has its own seats
+		_interior_mi.visible = false
 	_play_3d(&"car_door", global_position, -4.0)
 	_update_auto()
 	return true
@@ -362,12 +365,19 @@ func get_interaction_position(actor: Node3D) -> Vector3:
 	return to_global(local)
 
 
+## Rain 0..1 from the WeatherSystem (group `weather_system`, its `rain_amount` — the value it
+## publishes as the `rain_intensity` shader global; reading the global back is editor-only).
 static func get_rain_intensity() -> float:
 	var now := Time.get_ticks_msec()
 	if now - _rain_cached_ms > 1000:
 		_rain_cached_ms = now
-		var v: Variant = RenderingServer.global_shader_parameter_get(&"rain_intensity")
-		_rain_cached = float(v) if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT else 0.0
+		_rain_cached = 0.0
+		var tree := Engine.get_main_loop() as SceneTree
+		var weather: Node = tree.get_first_node_in_group(WEATHER_GROUP) if tree != null else null
+		if weather != null:
+			var v: Variant = weather.get(&"rain_amount")
+			if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT:
+				_rain_cached = clampf(float(v), 0.0, 1.0)
 	return _rain_cached
 
 

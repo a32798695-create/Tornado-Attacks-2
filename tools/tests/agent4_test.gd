@@ -178,7 +178,11 @@ func _report() -> void:
 	for v in _vehicles:
 		if v.call(&"is_wrecked"):
 			wrecked += 1
-	print("RUN_LOG f=%d tornado_x=%.0f stages_now[intact,win,roof,walls,razed]=%s stage_events=%s windows=%d destroyed=%d" % [_frame, _tornado.global_position.x, stages, bs["stage_counts"], bs["windows"], bs["destroyed"]])
+	var vis := _tornado.visual
+	if vis != null:
+		var vs: Script = vis.get_script()
+		print("RUN_LOG f=%d visual=%s visible=%s core=%s intensity=%s formation=%s layers=%s ground_debris=%s" % [_frame, vs.resource_path.get_file() if vs != null else vis.get_class(), vis.visible, vis.get(&"core_radius"), vis.get(&"intensity"), vis.get(&"formation"), vis.get(&"layers"), vis.get(&"ground_debris")])
+	print("RUN_LOG f=%d tornado_x=%.0f stages_now[intact,win,roof,walls,razed]=%s stage_events=%s windows=%d destroyed=%d bld_debris=%d furniture=%d" % [_frame, _tornado.global_position.x, stages, bs["stage_counts"], bs["windows"], bs["destroyed"], bs["debris"], bs["furniture"]])
 	print("RUN_LOG f=%d pools active=%d/%d spawned_debris=%d spawned_props=%d recycled=%d rejected=%d settled=%d frozen=%d remnants=%d ballistic=%d impacts=%d hits=%d max_h=%.0f max_v=%.0f" % [_frame, ps["active"], ps["budget"], ps["spawned_debris"], ps["spawned_props"], ps["recycled"], ps["rejected"], ps["settled"], ps["frozen"], ps["remnants_visible"], ps["ballistic"], ps["impacts"], ps["hits"], ps["max_height"], ps["max_speed"]])
 	print("RUN_LOG f=%d destruction ticks=%d ms_avg=%.3f ms_max=%.3f bld_evals=%d max_bld_wind=%.1f props promoted=%d ambient=%d uprooted=%d snapped_trees=%d bent=%d snapped_poles=%d sparks=%d detached=%d" % [_frame, ds["ticks"], ds["tick_ms_avg"], ds["tick_ms_max"], bs["evaluations"], bs["max_wind"], pr["promoted"], pr["ambient_promoted"], pr["uprooted"], pr["snapped_trees"], pr["bent"], pr["snapped_poles"], pr["sparks"], _field.call(&"get_detached_count")])
 	print("RUN_LOG f=%d ejected=%d road_targets=%d max_range=%.0f vehicles wrecked=%d(woken %d) scour=%d probe_max_wind=%.1f right=%.1f left=%.1f orbit_max_deg=%.0f climb_max=%.1f player_hits=%d" % [_frame, ej["ejected"], ej["road_targets"], ej["max_range"], wrecked, vh["woken"], ds["scour_marks"], _max_probe_wind, _asym_right, _asym_left, _max_orbit_deg, _max_climb, _observer.get(&"hits")])

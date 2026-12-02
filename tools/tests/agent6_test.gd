@@ -28,6 +28,7 @@ var _step := 0
 var _passed := 0
 var _failed := 0
 var _view := ""
+var rain_amount := 0.0
 var _start_pos := Vector3.ZERO
 var _start_z := Vector3.ZERO
 var _b_start := Vector3.ZERO
@@ -45,7 +46,15 @@ var _c_health := 0.0
 
 func _ready() -> void:
 	Engine.max_fps = 30
-	_view = str(GameState.debug_args.get("agent6_view", "tp_foot")) if GameState.debug_args.has("screenshot") else ""
+	# GameState parses the user args deferred, after this _ready: read them directly
+	var shot := false
+	var view := "tp_foot"
+	for a: String in OS.get_cmdline_user_args():
+		if a.begins_with("--screenshot="):
+			shot = true
+		elif a.begins_with("--agent6_view="):
+			view = a.substr(14)
+	_view = view if shot else ""
 	_build_world()
 	dummy_driver = Node3D.new()
 	dummy_driver.name = "DummyAIDriver"
@@ -64,7 +73,7 @@ func _ready() -> void:
 	wind_b.set(&"mode", 1)
 	wind_b.set(&"radius", 20.0)
 	add_child(wind_b)
-	wind_b.global_position = Vector3(-280.0, 0.0, 0.0)
+	wind_b.global_position = Vector3(-270.0, 0.0, 0.0)
 	Events.interaction_available.connect(func(text: String) -> void: _last_interaction = text)
 	Events.player_knocked_down.connect(func() -> void: print("RUN_LOG event player_knocked_down t=%.2f" % _t))
 	Events.player_recovered.connect(func() -> void:
@@ -74,7 +83,10 @@ func _ready() -> void:
 		wind_a.set(&"speed", 23.0)
 		wind_a.set(&"direction", Vector3(1.0, 0.0, 0.3))
 	elif _view == "vehicle_fp":
-		RenderingServer.global_shader_parameter_set(&"rain_intensity", 0.6)
+		# this scene plays the weather director for the shot: Vehicle reads rain_amount from the group
+		rain_amount = 0.6
+		add_to_group(&"weather_system")
+		RenderingServer.global_shader_parameter_set(&"rain_intensity", rain_amount)
 
 
 func _spawn_car(type: StringName, color: Color, pos: Vector3, yaw: float, is_parked: bool) -> Vehicle:
@@ -236,7 +248,6 @@ func _physics_process(delta: float) -> void:
 					"in_vehicle=%s context=%d dist=%.2f m knocked=%s" % [player.is_in_vehicle(), PlayerInput.context, dist, player.is_knocked_down()])
 				wind_a.global_position = player.global_position
 				wind_a.set(&"direction", Vector3(1.0, 0.0, 0.25))
-				wind_b.set(&"speed", 0.0)
 				_step = 7
 		7:
 			wind_a.global_position = player.global_position if not player.is_knocked_down() else wind_a.global_position
@@ -267,15 +278,19 @@ func _physics_process(delta: float) -> void:
 			_check("debris_alarm", car_c.is_alarm_active() and car_c.health < _c_health, "alarm=%s health %.1f → %.1f" % [car_c.is_alarm_active(), _c_health, car_c.health])
 			car_c.wreck()
 			_check("wreck", car_c.is_wrecked() and not car_c.is_drivable() and car_c.get_interaction_text(player) == "", "wrecked=%s drivable=%s" % [car_c.is_wrecked(), car_c.is_drivable()])
-			_check("wind_push", _b_max_disp > 2.0 and _b_woke, "parked SUV in a 90 m/s vortex: max displacement %.1f m, max height %.1f m, woke=%s" % [_b_max_disp, _b_max_height, _b_woke])
+			_step = 10
+		10:
+			if _t < 27.0:
+				return
+			_check("wind_push", _b_max_disp > 2.0 and _b_woke, "parked SUV at the radius of maximum wind of a 90 m/s vortex: slid from %.1f m/s, max displacement %.1f m, max height %.1f m, woke=%s" % [_b_slide_wind, _b_max_disp, _b_max_height, _b_woke])
 			wind_b.set(&"speed", 0.0)
 			print("RUN_LOG stats max_wind=%.1f closest=%.1f distance=%.1f" % [float(GameState.stats.get("max_wind_survived", 0.0)), float(GameState.stats.get("closest_approach", -1.0)), float(GameState.stats.get("distance_travelled", 0.0))])
 			print("RUN_LOG SUMMARY passed=%d failed=%d" % [_passed, _failed])
-			_step = 10
+			_step = 11
 
 
 func _track_car_b() -> void:
-	if _step < 9:
+	if _step < 11:
 		wind_b.set(&"speed", clampf((_t - 13.0) * 15.0, 0.0, 90.0))
 	if not car_b.sleeping:
 		_b_woke = true

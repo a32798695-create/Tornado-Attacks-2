@@ -16,14 +16,22 @@ var _prop_fields: Array[Node3D] = []
 var building_states := {}
 ## Loaded chunk coords -> chunk Node3D (maintained by the WorldStreamer, Agent 2).
 var loaded_chunks := {}
+var _by_uid := {}        # uid (String) -> Building node currently in the tree
 
 
 func clear() -> void:
+	_by_uid.clear()
 	_buildings.clear()
 	_shelters.clear()
 	_prop_fields.clear()
 	building_states.clear()
 	loaded_chunks.clear()
+
+
+## New game session: forget the destruction state of the previous one (called by the
+## non-menu WorldStreamer when it enters the tree).
+func clear_session_state() -> void:
+	building_states.clear()
 
 
 static func cell_of(pos: Vector3) -> Vector2i:
@@ -41,6 +49,9 @@ func register_building(b: Node3D) -> void:
 		_buildings[c] = []
 	_buildings[c].append(b)
 	b.set_meta(&"_wi_cell", c)
+	var uid: Variant = b.get(&"uid")
+	if uid is String and not (uid as String).is_empty():
+		_by_uid[uid] = b
 
 
 func unregister_building(b: Node3D) -> void:
@@ -49,6 +60,15 @@ func unregister_building(b: Node3D) -> void:
 		_buildings[c].erase(b)
 		if _buildings[c].is_empty():
 			_buildings.erase(c)
+	var uid: Variant = b.get(&"uid")
+	if uid is String and _by_uid.get(uid) == b:
+		_by_uid.erase(uid)
+
+
+## Loaded building by its persistent uid ("cx_cz_index"), or null.
+func get_building(uid: String) -> Node3D:
+	var b: Node3D = _by_uid.get(uid)
+	return b if is_instance_valid(b) else null
 
 
 ## Buildings whose origin lies within `radius` (+ a margin for big footprints).
@@ -155,3 +175,33 @@ func get_prop_fields_in_radius(pos: Vector3, radius: float) -> Array[Node3D]:
 		if closest.distance_to(pos) <= radius:
 			out.append(f)
 	return out
+
+
+## Dormant props (MultiMesh-backed, not yet detached) within `radius`, optionally only one id.
+## Each entry: {index: int, id: StringName, transform: Transform3D (world), field: Node3D} —
+## call `field.detach(index)` to take one over as a physics body.
+func get_props_in_radius(pos: Vector3, radius: float, id: StringName = &"") -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for f in get_prop_fields_in_radius(pos, radius):
+		var hits: Array = f.call(&"query_radius", pos, radius)
+		for h: Dictionary in hits:
+			if id != &"" and h["id"] != id:
+				continue
+			h["field"] = f
+			out.append(h)
+	return out
+
+
+# ------------------------------------------------------------------ chunks
+## The loaded chunk node (WorldChunk) at chunk coord `c`, or null.
+func get_chunk(c: Vector2i) -> Node3D:
+	var ch: Node3D = loaded_chunks.get(c)
+	return ch if is_instance_valid(ch) else null
+
+
+func is_chunk_loaded(c: Vector2i) -> bool:
+	return get_chunk(c) != null
+
+
+func is_position_loaded(pos: Vector3) -> bool:
+	return is_chunk_loaded(CityLayout.world_to_chunk(pos))

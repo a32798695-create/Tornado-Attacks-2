@@ -10,6 +10,12 @@ const LITTER_DRAW_SHADER := "res://vfx/shaders/litter.gdshader"
 static var _cache := {}
 
 
+## Drops every cached texture / mesh / material (VFXDirector calls it when it leaves the tree, so
+## nothing static outlives the scene and the menu ↔ game switch starts from fresh resources).
+static func clear_cache() -> void:
+	_cache.clear()
+
+
 # =====================================================================================
 # Textures
 # =====================================================================================

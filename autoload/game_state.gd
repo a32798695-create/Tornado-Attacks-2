@@ -83,6 +83,15 @@ func _process(delta: float) -> void:
 		get_tree().quit()
 
 
+func _exit_tree() -> void:
+	# Static UI caches (theme, system fonts) would otherwise outlive the ObjectDB at shutdown.
+	# Loaded at runtime on purpose: a compile-time reference from this autoload would keep the
+	# UITheme script itself alive past cleanup.
+	var ui_theme := load("res://ui/common/ui_theme.gd") as GDScript
+	if ui_theme != null:
+		ui_theme.call(&"release_cache")
+
+
 func reset_stats() -> void:
 	stats = {
 		"survival_time": 0.0,

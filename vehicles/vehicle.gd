@@ -189,6 +189,10 @@ func is_glass_broken() -> bool:
 	return _glass_broken
 
 
+func is_alarm_active() -> bool:
+	return _alarm_time > 0.0
+
+
 func get_speed_kmh() -> float:
 	return linear_velocity.length() * 3.6
 

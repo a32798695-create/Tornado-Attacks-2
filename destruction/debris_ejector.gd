@@ -47,7 +47,8 @@ func tick(dt: float, tornadoes: Array[Tornado], focus: Vector3) -> void:
 		var timer: float = float(_timers.get(key, 1.0)) - dt
 		if timer <= 0.0:
 			timer = _next_interval(t)
-			if t.global_position.distance_to(focus) < MAX_FOCUS_DISTANCE and Pools.can_spawn(0.0):
+			# ejecta matter more than old flying bodies: a full pool recycles its farthest/oldest body
+			if t.global_position.distance_to(focus) < MAX_FOCUS_DISTANCE:
 				eject(t)
 		_timers[key] = timer
 

@@ -273,7 +273,9 @@ static func _frame_from_axis(axis: Vector3) -> Basis:
 	var y := axis.normalized()
 	var ref := Vector3.BACK if absf(y.dot(Vector3.BACK)) < 0.9 else Vector3.RIGHT
 	var x := ref.cross(y).normalized()
-	var z := x.cross(y).normalized()
+	# z = y × x: the angle parameter then runs so that the index orders used by cylinder(),
+	# lathe(), torus() and discs give Godot (clockwise) front faces on the outside.
+	var z := y.cross(x).normalized()
 	return Basis(x, y, z)
 
 

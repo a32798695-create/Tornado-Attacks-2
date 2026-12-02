@@ -11,7 +11,7 @@ extends Node3D
 ## at the origin instead (so the node can be placed directly at `Vehicle.get_seat_transform()`).
 
 const SMOOTH_RATE := 11.0
-const POSES: Array[StringName] = [&"idle", &"walk", &"run", &"sit", &"cower", &"look_up", &"phone", &"drive", &"fall", &"crouch", &"limp"]
+const POSES: Array[StringName] = [&"idle", &"walk", &"run", &"sit", &"cower", &"look_up", &"phone", &"drive", &"fall", &"crouch", &"limp", &"lying"]
 
 enum J { HIPS, SPINE, NECK, SH_L, SH_R, EL_L, EL_R, HIP_L, HIP_R, KN_L, KN_R, AN_L, AN_R }
 const JOINT_COUNT := 13
@@ -219,7 +219,7 @@ func _compute_targets(delta: float) -> float:
 			_tgt[J.HIP_R] = Vector3(0.2 + _noise.get_noise_2d(t, 10.0) * 0.9, 0.0, 0.35)
 			_tgt[J.KN_L] = Vector3(-0.6 - absf(_noise.get_noise_2d(t, 11.0)) * 1.2, 0.0, 0.0)
 			_tgt[J.KN_R] = Vector3(-0.4 - absf(_noise.get_noise_2d(t, 12.0)) * 1.2, 0.0, 0.0)
-		&"limp":
+		&"limp", &"lying":
 			_tgt[J.SPINE] = Vector3(0.1, 0.0, 0.05)
 			_tgt[J.NECK] = Vector3(-0.35, 0.3, 0.0)
 			_tgt[J.SH_L] = Vector3(0.3, 0.0, -1.3)
@@ -230,7 +230,7 @@ func _compute_targets(delta: float) -> float:
 		_:
 			hips_y = _locomotion_targets(sp, cp, run, moving)
 	# upper-body lean (wind, stagger) on top of any standing pose
-	if pose != &"drive" and pose != &"sit" and pose != &"limp":
+	if pose != &"drive" and pose != &"sit" and pose != &"limp" and pose != &"lying":
 		var sp_rot: Vector3 = _tgt[J.SPINE]
 		sp_rot.x -= _lean.y * 0.45
 		sp_rot.z -= _lean.x * 0.45

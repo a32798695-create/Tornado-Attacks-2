@@ -335,5 +335,14 @@ static func ef_color(ef: int) -> Color:
 	return EF_COLORS[clampi(ef, 0, EF_COLORS.size() - 1)]
 
 
+## Drops the cached theme/fonts/textures (called by GameState on shutdown so nothing leaks).
+static func release_cache() -> void:
+	_theme = null
+	_font_regular = null
+	_font_bold = null
+	_font_title = null
+	_circle_cache.clear()
+
+
 static func play_click(back: bool = false) -> void:
 	Audio.play_ui(&"ui_back" if back else &"ui_click")

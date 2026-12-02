@@ -142,6 +142,12 @@ func trigger_outflow(center: Vector3, strength: float = 15.0, speed: float = 16.
 	_outflow_duration = maxf(duration, 0.1)
 
 
+## Stops a travelling outflow ring at once (new session / timeline reset).
+func cancel_outflow() -> void:
+	_outflow_strength = 0.0
+	_outflow_peak = 0.0
+
+
 ## True while an outflow ring is still travelling.
 func is_outflow_active() -> bool:
 	return _outflow_strength > 0.0

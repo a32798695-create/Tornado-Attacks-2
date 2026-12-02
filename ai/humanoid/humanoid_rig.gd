@@ -310,17 +310,21 @@ func get_height() -> float:
 	return body.height if body != null else 1.75
 
 
-## Places the rig for driving: `seat` origin = the H-point on the seat cushion (where the pelvis
-## goes), `forward` = the direction the driver looks (vehicle front). Switches to &"drive".
+## Places the rig for driving. `seat` = Vehicle.get_seat_transform(): origin on the seat cushion
+## under the hips, −Z = the vehicle front (humanoid convention). `forward` (optional) overrides the
+## look direction (e.g. vehicle.global_basis.z). Switches to &"drive" and snaps the pose.
 func seat_at(seat: Transform3D, forward: Vector3 = Vector3.ZERO) -> void:
 	var up := seat.basis.y.normalized()
 	if up.length_squared() < 0.5:
 		up = Vector3.UP
-	var fwd := forward if forward.length_squared() > 0.0001 else seat.basis.z
+	var fwd := forward if forward.length_squared() > 0.0001 else -seat.basis.z
 	fwd = (fwd - up * fwd.dot(up)).normalized()
 	if fwd.length_squared() < 0.5:
 		fwd = Vector3.FORWARD
-	global_transform = Transform3D(Basis.looking_at(fwd, up), seat.origin - up * DRIVE_PELVIS_HEIGHT)
+	var cushion := 0.15
+	if body != null:
+		cushion = body.part_aabbs[HumanoidBody.Bone.PELVIS].size.y * 0.8
+	global_transform = Transform3D(Basis.looking_at(fwd, up), seat.origin + up * (cushion - DRIVE_PELVIS_HEIGHT))
 	set_pose(&"drive")
 	snap_pose()
 

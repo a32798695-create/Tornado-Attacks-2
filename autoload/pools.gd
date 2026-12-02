@@ -23,8 +23,8 @@ extends Node
 
 const FAR_RELEASE_DISTANCE := 700.0
 const KILL_Y := -60.0
-const SETTLE_SPEED := 0.4
-const SETTLE_TIME := 4.0
+const SETTLE_SPEED := 0.6
+const SETTLE_TIME := 3.0
 const LOD_FREEZE_DISTANCE := 250.0
 const LOD_WAKE_DISTANCE := 220.0
 const TORNADO_LOD_MARGIN := 60.0
@@ -47,6 +47,10 @@ const HIT_SEARCH_DEPTH := 4
 const REMNANT_MIN_CAPACITY := 48
 const REMNANT_MAX_CAPACITY := 256
 const MAX_TORNADOES := 4
+## Away from tornadoes, bodies lying on the ground feel the storm wind of the surface layer
+## (log profile: ~55 % of the 10 m wind at ground level, full strength from 3 m up).
+const GROUND_LAYER_HEIGHT := 3.0
+const GROUND_LAYER_MIN := 0.55
 
 
 class BodyInfo extends RefCounted:
@@ -503,7 +507,7 @@ func _physics_process(delta: float) -> void:
 		if info.ballistic_until > 0.0 and info.ballistic_until <= _time:
 			info.ballistic_until = -1.0
 			info.wind_scale = 1.0
-		var w := Wind.get_wind(p)
+		var w := _body_wind(p, info.level)
 		info.wind = w
 		var v := b.linear_velocity
 		info.prev_vel = v
@@ -597,9 +601,22 @@ func _check_wake(info: BodyInfo, p: Vector3, dfocus2: float) -> void:
 		return
 	if info.level == 0 and dfocus2 > NEAR_FOCUS_WAKE * NEAR_FOCUS_WAKE:
 		return
-	var w := Wind.get_wind(p + Vector3.UP * 0.5)
+	var w := _body_wind(p, info.level)
 	if w.length_squared() > info.hold_wind * info.hold_wind:
 		_unfreeze(info)
+
+
+## Wind acting on a pooled body: the full field near tornadoes (the vortex model has its own
+## surface profile), the surface-layer-reduced storm wind elsewhere.
+func _body_wind(p: Vector3, level: int) -> Vector3:
+	var w := Wind.get_wind(p)
+	if level > 0:
+		return w
+	var h := p.y - GameConst.GROUND_Y
+	if h >= GROUND_LAYER_HEIGHT:
+		return w
+	var gf := lerpf(GROUND_LAYER_MIN, 1.0, clampf(h / GROUND_LAYER_HEIGHT, 0.0, 1.0))
+	return Vector3(w.x * gf, w.y, w.z * gf)
 
 
 func _refresh_tornado_cache() -> void:

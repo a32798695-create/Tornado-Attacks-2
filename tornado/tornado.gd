@@ -50,6 +50,9 @@ const SIZE_CHANGE_MIN := 20.0
 const SIZE_CHANGE_MAX := 45.0
 const DAMAGE_WIND_FLOOR := 26.0         ## m/s; get_damage_radius() = where the vortex drops below this
 const MENU_INTENSITY := 1.0
+const INFLUENCE_PER_CORE := 4.5         ## influence radius = 4.5·Rc, clamped:
+const INFLUENCE_MIN := 380.0
+const INFLUENCE_MAX := 900.0
 
 ## Visual only (main-menu background): no wind source, no damage.
 @export var visual_only := false
@@ -376,7 +379,7 @@ static func profile_ground_speed(r: float, vmax_value: float, rc: float) -> floa
 
 ## Influence radius (m) used by the field for a given core radius.
 static func influence_for_core(rc: float) -> float:
-	return clampf(rc * 6.0, 380.0, 1100.0)
+	return clampf(rc * INFLUENCE_PER_CORE, INFLUENCE_MIN, INFLUENCE_MAX)
 
 
 # =====================================================================================

@@ -389,10 +389,13 @@ func _update_flashes(delta: float) -> void:
 
 
 # ------------------------------------------------------------------ geometry
-## Midpoint-displacement polyline from a to b (2^levels + 1 points).
-func _channel(a: Vector3, b: Vector3, levels: int, roughness: float, floor_y: float) -> PackedVector3Array:
+## Midpoint-displacement polyline from a to b (2^levels + 1 points). With `descending` (ground
+## strikes) the displacement is mostly horizontal and every point stays inside a narrowing height
+## band around the straight descent, so the channel never crawls along the ground.
+func _channel(a: Vector3, b: Vector3, levels: int, roughness: float, floor_y: float, descending: bool = false) -> PackedVector3Array:
 	var pts := PackedVector3Array([a, b])
 	var disp := a.distance_to(b) * roughness
+	var vertical_weight := 0.25 if descending else 1.0
 	for _l in levels:
 		var out := PackedVector3Array()
 		out.resize(pts.size() * 2 - 1)
@@ -403,14 +406,24 @@ func _channel(a: Vector3, b: Vector3, levels: int, roughness: float, floor_y: fl
 			var ref := Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT
 			var u := dir.cross(ref).normalized()
 			var v := dir.cross(u)
+			var off := u * _rng.randfn(0.0, disp) + v * _rng.randfn(0.0, disp)
+			off.y *= vertical_weight
 			out[i * 2] = p0
-			out[i * 2 + 1] = (p0 + p1) * 0.5 + u * _rng.randfn(0.0, disp) + v * _rng.randfn(0.0, disp)
+			out[i * 2 + 1] = (p0 + p1) * 0.5 + off
 		out[out.size() - 1] = pts[pts.size() - 1]
 		pts = out
 		disp *= 0.5
-	for i in range(1, pts.size() - 1):
-		if pts[i].y < floor_y:
-			pts[i].y = floor_y
+	var n := pts.size()
+	var height := absf(a.y - b.y)
+	for i in range(1, n - 1):
+		var p := pts[i]
+		if descending:
+			var f := float(i) / float(n - 1)
+			var band := height * 0.06 * minf(1.0, (1.0 - f) * 4.0)
+			var mid_y := lerpf(a.y, b.y, f)
+			p.y = clampf(p.y, mid_y - band, mid_y + band)
+		p.y = maxf(p.y, floor_y)
+		pts[i] = p
 	return pts
 
 
@@ -420,7 +433,7 @@ func _build_bolt_mesh(from: Vector3, to: Vector3, cam_pos: Vector3, limit: float
 	var uvs := PackedVector2Array()
 	var idx := PackedInt32Array()
 	var floor_y := GameConst.GROUND_Y + 2.0 if ground_strike else minf(from.y, to.y) - 150.0
-	var main := _channel(from, to, 7, 0.2, floor_y)
+	var main := _channel(from, to, 7, 0.2, floor_y, ground_strike)
 	_add_ribbon(main, cam_pos, 1.0, 0.0, 0.0, 1.0, 1.0, false, verts, cols, uvs, idx)
 	_add_ribbon(main, cam_pos, 1.0, 0.0, 0.0, 1.0, 1.0, true, verts, cols, uvs, idx)
 	var total := from.distance_to(to)
@@ -435,7 +448,7 @@ func _build_bolt_mesh(from: Vector3, to: Vector3, cam_pos: Vector3, limit: float
 		var bend := origin + bdir * blen
 		if ground_strike:
 			bend.y = maxf(bend.y, GameConst.GROUND_Y + 25.0)
-		var br := _channel(origin, bend, 5, 0.25, floor_y)
+		var br := _channel(origin, bend, 5, 0.25, floor_y, ground_strike)
 		var f0 := float(i0) / float(last)
 		var f1 := minf(f0 + 0.35 * blen / maxf(total, 1.0) + 0.05, 1.0)
 		_add_ribbon(br, cam_pos, 0.45, 0.5, f0, f1, 0.6, false, verts, cols, uvs, idx)
@@ -446,7 +459,7 @@ func _build_bolt_mesh(from: Vector3, to: Vector3, cam_pos: Vector3, limit: float
 			var send := br[j] + sdir * blen * _rng.randf_range(0.3, 0.6)
 			if ground_strike:
 				send.y = maxf(send.y, GameConst.GROUND_Y + 25.0)
-			var sb := _channel(br[j], send, 4, 0.25, floor_y)
+			var sb := _channel(br[j], send, 4, 0.25, floor_y, ground_strike)
 			var fs := lerpf(f0, f1, float(j) / float(br.size() - 1))
 			_add_ribbon(sb, cam_pos, 0.3, 1.0, fs, minf(fs + 0.1, 1.0), 0.45, false, verts, cols, uvs, idx)
 	# keep every vertex inside the far plane without changing its screen position

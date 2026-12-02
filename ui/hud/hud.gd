@@ -204,7 +204,7 @@ func _build_touch_widgets() -> void:
 	_btn_jump = _add_button(TouchButton.make_round(&"jump", &"jump", "Прыжок", 98.0))
 	_btn_sprint = _add_button(TouchButton.make_round(&"sprint", &"sprint", "Бег", 76.0))
 	_btn_camera = _add_button(TouchButton.make_round(&"toggle_camera", &"camera", "3-е лицо", 62.0))
-	_btn_action = _add_button(TouchButton.make_pill(&"interact", &"hand", "Действие", Vector2(360, 100)))
+	_btn_action = _add_button(TouchButton.make_pill(&"interact", &"hand", "Действие", Vector2(440, 100)))
 	_btn_action.accent = UITheme.C_ACCENT
 	_btn_gas = _add_button(TouchButton.make_pill(&"", &"", "Газ", Vector2(160, 290), TouchButton.Shape.PEDAL))
 	_btn_gas.pressed_touch.connect(func() -> void: _gas_held = true)
@@ -406,7 +406,7 @@ func _layout() -> void:
 	_place_round(_btn_jump, jump_c)
 	_place_round(_btn_sprint, jump_c + Vector2(-232.0, 34.0))
 	_place_round(_btn_camera, jump_c + Vector2(30.0, -238.0))
-	_btn_action.position = Vector2(jump_c.x - 470.0, jump_c.y - 250.0)
+	_btn_action.position = Vector2(jump_c.x - 540.0, jump_c.y - 250.0)
 
 	_wheel.position = Vector2(l + 10.0, b - _wheel.size.y)
 	_btn_gas.position = Vector2(r - _btn_gas.size.x, b - _btn_gas.size.y)

@@ -60,20 +60,24 @@ float cloud_density(vec2 p, float hf) {
 	vec2 q = p + cloud_offset;
 	float base = texture(noise_fbm, q * 0.21).r;
 	float detail = texture(noise_fbm, q * 0.83 + vec2(0.31 + cloud_time * 0.004, 0.57 + hf * 0.11)).r;
-	float puff = 1.0 - texture(noise_cell, q * 0.37 + vec2(hf * 0.05, 0.0)).r;
-	// fair-weather cumulus: round cells, thinner toward the top of the slab
-	float calm_n = puff * 0.6 + base * 0.55 + detail * 0.15 - 0.15 - hf * hf * 0.25;
+	// fair-weather cumulus: large round cells clustered by a broad field, thinner toward the top
+	float calm_n = 0.0;
+	if (storm < 0.99) {
+		float cluster = texture(noise_fbm, q * 0.12 + vec2(0.43, 0.19)).r;
+		float puff = 1.0 - texture(noise_cell, q * 0.16 + vec2(hf * 0.03, 0.0)).r;
+		calm_n = puff * 0.55 + cluster * 0.5 + detail * 0.2 - 0.12 - hf * hf * 0.25;
+	}
 	// storm deck: continuous, turbulent
 	float storm_n = base * 0.7 + detail * 0.45 - 0.08;
 	float n = mix(calm_n, storm_n, storm);
-	float soft = mix(0.10, 0.32, storm);
+	float soft = mix(0.16, 0.32, storm);
 	float lo = 1.0 - coverage - soft * 0.5;
 	return smoothstep(lo, lo + soft * 1.5, n);
 }
 
 vec3 cloud_color(float den, float lit_sun, float lit_sky, float wall, vec3 d, vec3 L) {
-	vec3 calm_shade = vec3(0.42, 0.47, 0.56);
-	vec3 calm = mix(calm_shade, sun_color * 1.35, lit_sun);
+	vec3 calm_shade = vec3(0.52, 0.57, 0.66);
+	vec3 calm = mix(calm_shade, mix(sun_color, vec3(1.0), 0.6) * 1.2, lit_sun);
 	calm += sun_color * (1.0 - den) * pow(max(dot(d, L), 0.0), 6.0) * 0.8 * sun_visibility;
 	vec3 dark = mix(vec3(0.026, 0.029, 0.033), vec3(0.020, 0.036, 0.027), green);
 	vec3 light = mix(vec3(0.10, 0.108, 0.115), vec3(0.080, 0.115, 0.092), green);
@@ -186,7 +190,7 @@ void sky() {
 		}
 		// horizon haze converging on the fog colour (matches the depth fog on the ground)
 		col = mix(col, fog_color, hz);
-		col = mix(col, fog_color * 0.85, smoothstep(0.0, 0.08, -d.y));
+		col = mix(col, fog_color, smoothstep(0.0, 0.08, -d.y));
 		COLOR = col;
 	}
 }

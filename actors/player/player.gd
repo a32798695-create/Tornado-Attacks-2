@@ -877,11 +877,25 @@ func _play_sound(id: StringName, at: Vector3, volume_db: float) -> void:
 		Audio.play_3d(id, at, volume_db, randf_range(0.9, 1.1), 40.0)
 
 
+## Pose names follow the HumanoidRig contract; Agent 7's rig is seated with its own seat_at()
+## (its origin stays at the feet), the fallback PlayerAvatar puts its pelvis at the seat origin itself.
 func _set_avatar_pose(pose: StringName) -> void:
-	if pose == _avatar_pose or _avatar == null:
+	if _avatar == null:
 		return
-	_avatar_pose = pose
-	_avatar.call(&"set_pose", pose)
+	var rig_pose := pose
+	if pose == &"limp" and not (_avatar is PlayerAvatar):
+		rig_pose = &"lying"
+	if rig_pose == _avatar_pose:
+		return
+	var was_seated := _avatar_pose == &"drive" or _avatar_pose == &"sit"
+	_avatar_pose = rig_pose
+	var seated := rig_pose == &"drive" or rig_pose == &"sit"
+	if seated and current_vehicle != null and _avatar.has_method(&"seat_at"):
+		_visual_root.global_transform = current_vehicle.get_global_transform_interpolated() * current_vehicle.get_seat_local_transform()
+		_avatar.call(&"seat_at", _visual_root.global_transform, -_visual_root.global_basis.z)
+	elif was_seated and not seated:
+		_avatar.transform = Transform3D.IDENTITY
+	_avatar.call(&"set_pose", rig_pose)
 
 
 func _process(_delta: float) -> void:

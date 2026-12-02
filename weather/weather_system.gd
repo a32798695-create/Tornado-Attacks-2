@@ -50,7 +50,7 @@ var green: float = 0.0
 var wall: float = 0.0
 var mammatus: float = 0.0
 var sun_vis: float = 1.0
-var coverage: float = 0.32
+var coverage: float = 0.38
 var aftermath: float = 0.0
 
 # targets (recomputed every frame from the timeline)
@@ -62,7 +62,7 @@ var _t_green := 0.0
 var _t_wall := 0.0
 var _t_mammatus := 0.0
 var _t_sun := 1.0
-var _t_cover := 0.32
+var _t_cover := 0.38
 var _t_after := 0.0
 var _t_wet := 0.0
 var _t_wind_speed := 2.8
@@ -264,7 +264,7 @@ func _make_noise_textures(tex_size: int) -> void:
 	sky_material.set_shader_parameter(&"noise_cell", cell_tex)
 
 
-## The sky shader is authored with quarter-res clouds; High/Ultra get a half-res variant.
+## The sky shader is authored with quarter-res clouds (Low); Medium and up get a half-res variant.
 func _sky_shader(half_res: bool) -> Shader:
 	var base := load(SKY_SHADER_PATH) as Shader
 	if not half_res or base == null:
@@ -276,7 +276,7 @@ func _sky_shader(half_res: bool) -> Shader:
 
 func _apply_quality() -> void:
 	var sq := clampi(int(Settings.q(&"sky_quality")), 0, LAYERS_BY_QUALITY.size() - 1)
-	var half := sq >= 2
+	var half := sq >= 1
 	if sky_material.shader == null or half != _sky_half_res:
 		_sky_half_res = half
 		sky_material.shader = _sky_shader(half)
@@ -304,6 +304,8 @@ func _on_phase_changed(new_phase: int, _previous: int) -> void:
 		_snap_pending = true
 	var cam_pos := _camera_position()
 	match new_phase:
+		GameConst.DisasterPhase.CALM:
+			Wind.cancel_outflow()
 		GameConst.DisasterPhase.STORM_WARNING:
 			# the storm's leading gust front reaches the camera ~10 s after the sirens
 			Wind.trigger_outflow(cam_pos + _home_dir * 260.0, 9.0, 24.0, 28.0, 80.0)
@@ -348,7 +350,7 @@ func _compute_targets() -> void:
 	var pr := Disaster.get_phase_progress()
 	match Disaster.phase:
 		GameConst.DisasterPhase.CALM:
-			_set_targets(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.32, 0.0, 0.0, 2.8, 0.9)
+			_set_targets(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.38, 0.0, 0.0, 2.8, 0.9)
 			_configure_lightning(false, 5.0, 10.0, 0.5, 0.5, 0.0)
 		GameConst.DisasterPhase.STORM_WARNING, GameConst.DisasterPhase.TORNADO_FORMING, GameConst.DisasterPhase.TORNADO_ACTIVE:
 			var s := smoothstep(0.0, 8.0, st)
@@ -367,7 +369,7 @@ func _compute_targets() -> void:
 			var wind_speed := lerpf(2.8, 18.0, build) + 5.5 * formation
 			var gusts := lerpf(0.9, 8.0, build) + 4.0 * formation
 			_set_targets(0.8 * s + 0.2 * formation, s, rain_t, hail_t, 0.55 * s + 0.35 * formation,
-					0.25 * s + 0.75 * formation, 0.0, 1.0 - s, lerpf(0.32, 0.97, s), 0.0,
+					0.25 * s + 0.75 * formation, 0.0, 1.0 - s, lerpf(0.38, 0.97, s), 0.0,
 					clampf((st - 3.0) / 20.0, 0.0, 1.0), wind_speed, gusts)
 			if Disaster.phase == GameConst.DisasterPhase.STORM_WARNING:
 				_configure_lightning(s > 0.35, lerpf(5.0, 2.0, s), lerpf(9.0, 5.0, s), 0.4, 0.55, 0.0)
@@ -524,17 +526,17 @@ func _update_fog() -> void:
 	var storm_end := minf(far, lerpf(420.0, 300.0, rain_amount) + aftermath * 250.0)
 	environment.fog_light_color = _fog_color
 	environment.fog_light_energy = 1.0 + flash * 1.5
-	environment.fog_depth_begin = lerpf(far * 0.3, 8.0, sky_storm)
+	environment.fog_depth_begin = lerpf(far * 0.25, 8.0, sky_storm)
 	environment.fog_depth_end = lerpf(far * 1.02, storm_end, sky_storm)
-	environment.fog_depth_curve = lerpf(1.6, 0.9, sky_storm)
-	environment.fog_density = lerpf(0.75, 0.97, sky_storm)
+	environment.fog_depth_curve = lerpf(1.3, 0.9, sky_storm)
+	environment.fog_density = lerpf(0.92, 0.97, sky_storm)
 	environment.fog_sun_scatter = 0.12 * sun_vis
 	environment.fog_sky_affect = lerpf(0.0, 0.2, sky_storm)
 	environment.fog_aerial_perspective = lerpf(0.35, 0.1, sky_storm)
 	environment.fog_height_density = 0.06 * rain_amount * sky_storm
 	if environment.volumetric_fog_enabled:
 		var vlen := lerpf(96.0, 160.0, sky_storm)
-		environment.volumetric_fog_density = lerpf(0.002, 0.018, sky_storm) * (1.0 + rain_amount * 0.4)
+		environment.volumetric_fog_density = lerpf(0.0015, 0.008, sky_storm) * (1.0 + rain_amount * 0.4)
 		environment.volumetric_fog_albedo = Color(0.88, 0.9, 0.95).lerp(Color(0.62, 0.66, 0.65), sky_storm)
 		environment.volumetric_fog_emission = _fog_color
 		environment.volumetric_fog_emission_energy = 0.12 * sky_storm
@@ -544,7 +546,7 @@ func _update_fog() -> void:
 		rain_curtain.global_position = cam_pos + Vector3(_storm_dir.x * d, 40.0, _storm_dir.z * d)
 		rain_curtain.size = Vector3(vlen * 0.9, 160.0, vlen * 0.9)
 		var fm := rain_curtain.material as FogMaterial
-		fm.density = 0.05 * rain_amount * sky_storm
+		fm.density = 0.03 * rain_amount * sky_storm
 		fm.albedo = _fog_color.lerp(Color(0.7, 0.72, 0.72), 0.5)
 
 

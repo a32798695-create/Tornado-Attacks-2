@@ -203,6 +203,11 @@ func get_prop_count() -> int
 `has_driver()`, `driver`, `is_drivable()`, `set_lights(on)`, `honk(duration)`, `apply_debris_hit()`,
 `wreck()`, `is_wrecked()`, `get_speed_kmh()`, `get_seat_transform() -> Transform3D` (мировая поза водителя).
 Используется игроком и ИИ (A7) одинаково. Водитель сам прячет/усаживает своё тело по `get_seat_transform()`.
+Внешний вид — `VehicleDressing`: фары, стоп-сигналы и полицейская «люстра» — это смоделированные A3
+поверхности кузова (`light_surfaces`), которые включаются instance-uniform'ами `lights_on` / `brake_on` /
+`siren_on` на MeshInstance кузова. Вид от первого лица использует детальный салон Assets; поверх
+него ставится только щиток приборов (`art/shaders/vehicle_gauges.gdshader`, точка `cluster_face`):
+стрелки спидометра и тахометра получают `speed_frac` / `rpm_frac`.
 
 ### `HumanoidRig` (A7) — `res://ai/humanoid/humanoid_rig.tscn`
 Процедурная анимация без скелета (части тела из `Assets.build_humanoid`) + физический рэгдолл

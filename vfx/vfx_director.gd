@@ -217,6 +217,8 @@ func _make_one_shot(kind: StringName) -> GPUParticles3D:
 func _make_litter() -> void:
 	_litter_mat = VFXFactory.litter_process_material()
 	_litter_mat.set_shader_parameter(&"ground_y", GameConst.GROUND_Y)
+	# a touch larger than life so leaves and scraps stay readable (not sub-pixel) on phone screens
+	_litter_mat.set_shader_parameter(&"size_scale", 1.6)
 	_litter = GPUParticles3D.new()
 	_litter.name = "WindLitter"
 	_litter.top_level = true
@@ -303,9 +305,9 @@ func _on_tornado_spawned(t: Node3D) -> void:
 		&"radius_range": Vector2(0.4, 1.8), &"height_max": 110.0, &"rise_speed": 14.0, &"size_range": Vector2(0.25, 2.4),
 		&"color_a": Color(0.16, 0.13, 0.1), &"color_b": Color(0.45, 0.41, 0.36), &"orbit_scale": 0.6}))
 	# brown dust skirt at the ground
-	mats.append(_vortex_emitter(root, int(90 * _scale), VFXFactory.quad_mesh(), VFXFactory.billboard_material(Color(1, 1, 1, 1)), {
-		&"radius_range": Vector2(0.6, 2.2), &"height_max": 45.0, &"ground_layer": 0.7, &"rise_speed": 8.0, &"size_range": Vector2(10.0, 28.0),
-		&"color_a": Color(0.33, 0.28, 0.23), &"color_b": Color(0.48, 0.43, 0.37), &"alpha": 0.45, &"fade_by_alpha": true, &"orbit_scale": 0.45, &"spin_speed": 0.4}))
+	mats.append(_vortex_emitter(root, int(110 * _scale), VFXFactory.quad_mesh(), VFXFactory.billboard_material(Color(1, 1, 1, 1)), {
+		&"radius_range": Vector2(0.6, 2.3), &"height_max": 40.0, &"ground_layer": 0.85, &"rise_speed": 8.0, &"size_range": Vector2(16.0, 38.0),
+		&"color_a": Color(0.33, 0.28, 0.23), &"color_b": Color(0.48, 0.43, 0.37), &"alpha": 0.6, &"fade_by_alpha": true, &"orbit_scale": 0.45, &"spin_speed": 0.4}))
 	# rain-soaked mist around the core
 	mats.append(_vortex_emitter(root, int(40 * _scale), VFXFactory.quad_mesh(), VFXFactory.billboard_material(Color(1, 1, 1, 1)), {
 		&"radius_range": Vector2(1.2, 3.0), &"height_max": 30.0, &"ground_layer": 1.0, &"rise_speed": 3.0, &"size_range": Vector2(25.0, 55.0),

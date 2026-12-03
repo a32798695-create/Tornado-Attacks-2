@@ -14,6 +14,7 @@ const SPEED_OF_SOUND := 343.0
 const THUNDER_NEAR_DISTANCE := 900.0
 const ROAR_MAX_DISTANCE := 3200.0
 const IMPACTS_PER_SECOND := 14.0
+const WEATHER_GROUP := &"weather_system"
 const AMBIENT_IDS: Array[StringName] = [&"city_ambience_loop", &"birds_loop", &"wind_loop", &"rain_loop", &"rain_roof_loop", &"heartbeat_loop"]
 const IMPACT_SOUNDS := {
 	&"wood": &"wood_impact", &"metal": &"metal_impact", &"glass": &"glass_shatter",
@@ -38,6 +39,7 @@ var _thunder_next := 0
 var _impact_tokens := IMPACTS_PER_SECOND
 var _last_by_key := {}
 var _rain := 0.0
+var _weather: Node = null
 var _poll_timer := 0.0
 var _sheltered := 0.0
 var _in_vehicle := false
@@ -132,9 +134,21 @@ func _tornado_node(key: int) -> Node3D:
 	return instance_from_id(key) as Node3D
 
 
+## WeatherSystem (A5) is duck-typed through its group; cached and looked up again once freed.
+func _weather_node() -> Node:
+	if not is_instance_valid(_weather) or not _weather.is_inside_tree():
+		_weather = get_tree().get_first_node_in_group(WEATHER_GROUP)
+	return _weather
+
+
 func _poll_slow() -> void:
-	var r: Variant = RenderingServer.global_shader_parameter_get(&"rain_intensity")
-	_rain = float(r) if r != null else Wind.storm_intensity
+	var ws := _weather_node()
+	var rain: Variant = ws.get(&"rain_amount") if ws != null else null
+	var hail: Variant = ws.get(&"hail_amount") if ws != null else null
+	if rain != null:
+		_rain = clampf(maxf(float(rain), float(hail) * 0.8 if hail != null else 0.0), 0.0, 1.0)
+	else:
+		_rain = clampf(Wind.storm_intensity, 0.0, 1.0)
 	if menu_mode:
 		_rain = maxf(_rain, 0.8)
 	var w := Wind.get_wind(_listener).length()

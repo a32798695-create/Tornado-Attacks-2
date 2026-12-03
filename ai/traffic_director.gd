@@ -12,6 +12,7 @@ const MAINTENANCE_INTERVAL := 0.5
 const FALL_LIMIT_Y := -25.0
 const INITIAL_SPAWNS_PER_TICK := 3
 const INITIAL_MAX_TICKS := 20
+const LOCAL_INTERVAL := 4.0
 const TYPES: Array[StringName] = [&"sedan", &"hatchback", &"suv", &"pickup", &"van", &"bus", &"police"]
 const TYPE_WEIGHTS: Array[float] = [34.0, 20.0, 20.0, 10.0, 8.0, 3.0, 3.0]
 const PAINT: Array[Color] = [
@@ -25,8 +26,12 @@ const PAINT: Array[Color] = [
 @export var count_override: int = -1
 @export var spawn_radius_min: float = 70.0
 ## Ring of the first fill at session start (in view allowed).
-@export var initial_radius_min: float = 25.0
-@export var initial_radius_max: float = 190.0
+@export var initial_radius_min: float = 20.0
+@export var initial_radius_max: float = 150.0
+## Cars wanted on the roads around the focus: when fewer drive within `local_radius`, one is
+## spawned 70–120 m up the nearest road (out of view), heading toward the focus.
+@export var local_min: int = 2
+@export var local_radius: float = 90.0
 @export var spawn_radius_max: float = 260.0
 @export var despawn_radius: float = 320.0
 @export var avoid_view: bool = true
@@ -45,6 +50,7 @@ var _rng := RandomNumberGenerator.new()
 var _maint: float = 0.0
 var _initial_done: bool = false
 var _initial_ticks: int = 0
+var _local_timer: float = 2.0
 
 
 func _ready() -> void:
@@ -135,8 +141,18 @@ func _maintain() -> void:
 			car.queue_free()
 	if _cars.size() >= target_count:
 		_initial_done = true
-		return
 	if not _scene_available() or is_inf(_ground_y(focus)):
+		return
+	if _initial_done:
+		_local_timer -= MAINTENANCE_INTERVAL
+		if _local_timer <= 0.0:
+			_local_timer = LOCAL_INTERVAL
+			if _count_near(focus, local_radius) < local_min:
+				if _cars.size() >= target_count:
+					_despawn_farthest_unseen(focus, cam)
+				if _cars.size() < target_count:
+					_spawn_upstream(focus, cam)
+	if _cars.size() >= target_count:
 		return
 	if not _initial_done:
 		var made := 0
@@ -183,6 +199,65 @@ func _ground_y(pos: Vector3) -> float:
 		return INF
 	var y: float = (hit["position"] as Vector3).y
 	return y if y < GameConst.GROUND_Y + 1.0 else INF
+
+
+func _count_near(focus: Vector3, radius: float) -> int:
+	var n := 0
+	for c in _cars:
+		if is_instance_valid(c) and c.global_position.distance_to(focus) < radius:
+			n += 1
+	return n
+
+
+func _despawn_farthest_unseen(focus: Vector3, cam: Camera3D) -> void:
+	var best: Node3D = null
+	var best_d := 0.0
+	for c in _cars:
+		if not is_instance_valid(c):
+			continue
+		var d := c.global_position.distance_to(focus)
+		if d > best_d and d > local_radius * 1.5 and not _in_view(cam, c.global_position):
+			best_d = d
+			best = c
+	if best != null:
+		_cars.erase(best)
+		despawned_total += 1
+		best.queue_free()
+
+
+## Spawns a car 70–120 m up the road nearest to the focus, driving toward it (out of view).
+func _spawn_upstream(focus: Vector3, cam: Camera3D) -> bool:
+	var e := LaneGraph.nearest_edge(focus)
+	if not e.get("ok", false):
+		return false
+	var a: Vector2i = e["a"]
+	var b: Vector2i = e["b"]
+	if _rng.randf() < 0.5:
+		var t := a
+		a = b
+		b = t
+	var dir := LaneGraph.edge_dir(a, b)
+	var rp: Vector3 = e["road_point"]
+	for attempt in 3:
+		var lane := _rng.randi_range(0, LaneGraph.lane_count(LaneGraph.segment_width(a, b)) - 1)
+		var spot := rp - dir * _rng.randf_range(70.0, 120.0) + LaneGraph.right_of(dir) * LaneGraph.lane_offset(lane)
+		var e2 := LaneGraph.nearest_edge(spot, dir)
+		if not e2.get("ok", false) or absf(LaneGraph.edge_dir(e2["a"], e2["b"]).dot(dir)) < 0.9:
+			continue
+		var cp: Vector3 = e2["road_point"]
+		if Vector2(cp.x - spot.x, cp.z - spot.z).length() > LaneGraph.lane_offset(lane) + 0.6:
+			continue
+		var gy := _ground_y(spot)
+		if is_inf(gy):
+			continue
+		if avoid_view and _in_view(cam, spot + Vector3.UP):
+			continue
+		if not _spacing_ok(spot):
+			continue
+		var speed := LaneGraph.speed_limit(e2["a"], e2["b"]) * _rng.randf_range(0.6, 0.85)
+		if spawn_car(Vector3(spot.x, gy, spot.z), dir, speed) != null:
+			return true
+	return false
 
 
 func _spacing_ok(pos: Vector3) -> bool:

@@ -134,7 +134,7 @@ func get_stats() -> Dictionary:
 		"alive": _active.size() - dead, "dead": dead, "states": states,
 		"ragdolls": RagdollPool.get_stats(), "ai_ticks": Pedestrian.perf_ticks,
 		"ai_avg_us": avg, "ai_max_us": Pedestrian.perf_max_usec,
-		"spawned": spawned_total, "recycled": recycled_total,
+		"spawned": spawned_total, "recycled": recycled_total, "outdoor_in_view": _outdoor_in_view,
 	}
 
 

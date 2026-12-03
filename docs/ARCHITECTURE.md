@@ -310,6 +310,7 @@ tools/screenshot.sh res://game/game.tscn /abs/out.png 300 forward_plus 1280x720 
 ```
 `screenshot.sh` рендерит настоящим Vulkan (lavapipe) под Xvfb. Отладочные аргументы после `--`:
 `--screenshot=`, `--frames=`, `--phase=N`, `--time-scale=X`, `--preset=N`, `--touch`,
-`--menu=settings` (см. `GameState`), `--benchmark` (прогон пресетов, `optimization/benchmark.gd`).
+`--menu=settings` (см. `GameState`), `--benchmark` (прогон пресетов, `optimization/benchmark.gd`),
+`--face-tornado` (камера игрока смотрит на ближайший торнадо, `CameraRig.look_toward()`).
 Бюджеты и профилирование на устройствах — [`optimization/MOBILE_PERFORMANCE.md`](../optimization/MOBILE_PERFORMANCE.md).
 Дополнения к контрактам от модулей — `docs/requests/*.md`.

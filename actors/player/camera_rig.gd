@@ -110,6 +110,19 @@ func set_target(node: Node3D) -> void:
 		_snap_camera.call_deferred()
 
 
+## Points the view at a world position (e.g. to frame the funnel); the player can look away freely.
+func look_toward(world_pos: Vector3, pitch: float = -0.05) -> void:
+	var from := _target.global_position if is_instance_valid(_target) else global_position
+	var d := world_pos - from
+	d.y = 0.0
+	if d.length_squared() < 0.01:
+		return
+	_yaw = atan2(-d.x, -d.z)
+	_pitch = clampf(pitch, PITCH_MIN, PITCH_MAX)
+	_fp_yaw = 0.0
+	_fp_pitch = 0.0
+
+
 func set_first_person(enabled: bool) -> void:
 	if enabled == first_person:
 		return

@@ -32,6 +32,7 @@ var last_victory: bool = false
 ##   --preset=N       force a graphics preset (no save)
 ##   --touch          force the on-screen touch controls on desktop (no mouse capture)
 ##   --menu=settings  open the settings screen right away in the main menu
+##   --face-tornado   keep the gameplay camera turned toward the nearest tornado (screenshots)
 var debug_args := {}
 var _frame_counter: int = 0
 var _stats_timer: float = 0.0
@@ -78,6 +79,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if mode == Mode.PLAYING:
 		_sample_stats(delta)
+		if debug_args.has("face-tornado"):
+			_face_tornado()
 	if not debug_args.has("screenshot"):
 		return
 	_frame_counter += 1
@@ -101,6 +104,15 @@ func _exit_tree() -> void:
 		var script := load(path) as GDScript
 		if script != null:
 			script.call(&"release_cache")
+
+
+func _face_tornado() -> void:
+	if not is_instance_valid(active_camera) or not is_instance_valid(focus_node):
+		return
+	var src := Wind.get_nearest_source(focus_node.global_position)
+	var rig := active_camera.get_parent()
+	if src != null and rig != null and rig.has_method(&"look_toward"):
+		rig.call(&"look_toward", src.global_position)
 
 
 func reset_stats() -> void:

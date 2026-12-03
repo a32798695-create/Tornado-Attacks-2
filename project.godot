@@ -1,0 +1,123 @@
+; Engine configuration file.
+; Tornado Attacks — Godot 4.7, mobile landscape.
+; Input actions are registered at runtime by autoload/player_input.gd.
+
+config_version=5
+
+[application]
+
+config/name="Tornado Attacks"
+config/description="EF5 tornado survival in a fully destructible open city."
+config/version="0.1.0"
+run/main_scene="res://ui/main_menu/main_menu.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+config/icon="res://icon.svg"
+config/project_settings_override="user://renderer_override.cfg"
+boot_splash/bg_color=Color(0.04, 0.05, 0.07, 1)
+config/use_custom_user_dir=true
+config/custom_user_dir_name="tornado_attacks"
+
+[autoload]
+
+Events="*res://autoload/events.gd"
+Settings="*res://autoload/settings.gd"
+GameState="*res://autoload/game_state.gd"
+PlayerInput="*res://autoload/player_input.gd"
+Assets="*res://autoload/assets.gd"
+WorldIndex="*res://autoload/world_index.gd"
+Wind="*res://autoload/wind.gd"
+Disaster="*res://autoload/disaster.gd"
+Pools="*res://autoload/pools.gd"
+Audio="*res://autoload/audio.gd"
+
+[debug]
+
+gdscript/warnings/untyped_declaration=0
+gdscript/warnings/unsafe_method_access=0
+gdscript/warnings/unsafe_property_access=0
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="building"
+3d_physics/layer_3="prop"
+3d_physics/layer_4="vehicle"
+3d_physics/layer_5="player"
+3d_physics/layer_6="npc"
+3d_physics/layer_7="debris"
+3d_physics/layer_8="trigger"
+3d_physics/layer_9="ragdoll"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=8
+common/physics_interpolation=true
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+occlusion_culling/use_occlusion_culling=true
+environment/defaults/default_clear_color=Color(0.32, 0.36, 0.42, 1)
+lights_and_shadows/directional_shadow/size.mobile=2048
+anti_aliasing/quality/screen_space_aa=1
+
+[shader_globals]
+
+wind_direction={
+"type": "vec3",
+"value": Vector3(0.8, 0, -0.6)
+}
+wind_strength={
+"type": "float",
+"value": 0.05
+}
+wind_speed={
+"type": "float",
+"value": 2.5
+}
+storm_intensity={
+"type": "float",
+"value": 0.0
+}
+rain_intensity={
+"type": "float",
+"value": 0.0
+}
+wetness={
+"type": "float",
+"value": 0.0
+}
+lightning_flash={
+"type": "float",
+"value": 0.0
+}
+tornado_position={
+"type": "vec3",
+"value": Vector3(0, -1000, 0)
+}
+tornado_radius={
+"type": "float",
+"value": 60.0
+}
+tornado_intensity={
+"type": "float",
+"value": 0.0
+}

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ai/humanoid/humanoid_rig.gd" id="1"]
+
+[node name="HumanoidRig" type="Node3D"]
+script = ExtResource("1")

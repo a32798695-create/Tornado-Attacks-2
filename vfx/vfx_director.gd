@@ -12,6 +12,7 @@ const MAX_EFFECT_DISTANCE := 160.0
 const POOL_SIZES := {&"glass": 5, &"dust": 8, &"sparks": 4, &"collapse": 3, &"leaves": 3}
 const BASE_AMOUNTS := {&"glass": 36, &"dust": 14, &"sparks": 40, &"collapse": 48, &"leaves": 40}
 const LITTER_AMOUNT := 700
+const TORNADO_SCAN_INTERVAL := 0.5   ## seconds between scans for visual-only (menu) tornadoes
 const DUST_COLORS := {
 	&"concrete": Color(0.62, 0.6, 0.57), &"wood": Color(0.5, 0.42, 0.32),
 	&"dirt": Color(0.42, 0.34, 0.24), &"foliage": Color(0.35, 0.4, 0.25),
@@ -26,6 +27,7 @@ var _litter: GPUParticles3D
 var _litter_mat: ShaderMaterial
 var _litter_wind := Vector3.ZERO
 var _tornado_fx := {}            # instance id -> {root, mats}
+var _scan_left: float = 0.0      # countdown to the next visual-only tornado scan
 var _last := {}
 var _rng := RandomNumberGenerator.new()
 
@@ -247,7 +249,20 @@ func _process(delta: float) -> void:
 			_light_left[i] -= delta
 			_lights[i].light_energy = _rng.randf_range(0.0, 4.0) if _light_left[i] > 0.0 else 0.0
 			_lights[i].visible = _light_left[i] > 0.0
+	_scan_left -= delta
+	if _scan_left <= 0.0:
+		_scan_left = TORNADO_SCAN_INTERVAL
+		_scan_visual_tornadoes()
 	_update_tornado_fx()
+
+
+## Visual-only tornadoes (the main-menu funnel) never emit `tornado_spawned`, and they appear a
+## couple of frames after this director is ready, so they are picked up here. The group holds at
+## most a couple of nodes. Real tornadoes keep using the spawn / dissipate signals.
+func _scan_visual_tornadoes() -> void:
+	for t: Node in get_tree().get_nodes_in_group(GameConst.GROUP_TORNADO):
+		if t is Node3D and t.get(&"visual_only") == true and not _tornado_fx.has(t.get_instance_id()):
+			_on_tornado_spawned(t as Node3D)
 
 
 func _update_litter(cam: Camera3D, delta: float) -> void:

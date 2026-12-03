@@ -458,6 +458,8 @@ func _create_remnant(id: StringName) -> Remnant:
 	var lim := GameConst.WORLD_HALF_EXTENT + 100.0
 	mm.custom_aabb = AABB(Vector3(-lim, -20.0, -lim), Vector3(lim * 2.0, 200.0, lim * 2.0))
 	r.mmi = MultiMeshInstance3D.new()
+	# Static instances: physics interpolation would only keep extra CPU copies of the buffer.
+	r.mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	r.mmi.name = "Remnant_%s" % id
 	r.mmi.multimesh = mm
 	_remnant_root.add_child(r.mmi)

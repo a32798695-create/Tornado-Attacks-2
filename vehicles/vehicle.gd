@@ -250,6 +250,16 @@ func get_driver_head_position() -> Vector3:
 
 
 ## Lights: true/false overrides; the default (auto) turns them on while driven in a storm.
+## Headlights currently lit (manual override or automatic: driver + storm).
+func are_lights_on() -> bool:
+	return _lights_on
+
+
+## Wipers currently sweeping (driver aboard, not wrecked, rain > 0.05).
+func are_wipers_on() -> bool:
+	return has_driver() and not _wrecked and _rain > 0.05
+
+
 func set_lights(on: bool) -> void:
 	_lights_mode = 1 if on else 0
 	_lights_on = _compute_lights()

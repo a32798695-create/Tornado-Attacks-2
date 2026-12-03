@@ -30,6 +30,8 @@ func _ready() -> void:
 	var lim := GameConst.WORLD_HALF_EXTENT + 100.0
 	mm.custom_aabb = AABB(Vector3(-lim, -1.0, -lim), Vector3(lim * 2.0, 2.0, lim * 2.0))
 	_mmi = MultiMeshInstance3D.new()
+	# Static instances: physics interpolation would only keep extra CPU copies of the buffer.
+	_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_mmi.name = "ScourMarks"
 	_mmi.multimesh = mm
 	_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

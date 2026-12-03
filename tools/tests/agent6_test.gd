@@ -4,7 +4,10 @@ extends Node3D
 ## Headless checks (`tools/validate.sh --run res://tools/tests/agent6_test.tscn 900`) print RUN_LOG lines:
 ##   ride height & parked sleep, car moves toward +Z under positive throttle, steering sign, brakes,
 ##   AI-style enter/exit, player enter → drive by PlayerInput → exit through the interactable API,
-##   stagger → knockdown → recovery, parked SUV pushed by a vortex, debris hit → alarm, wreck().
+##   headlights + wipers in a storm with rain, first/third-person toggle in the car, stagger →
+##   knockdown → recovery, debris hit → alarm, wreck(), sprint vs headwind, hut shelter and storm
+##   cellar (basement) → player_shelter_changed, parked car enter/exit via interact, parked SUV
+##   pushed by a vortex.
 ##   Any failed check also push_error()s, so the validator fails.
 ## Screenshots: `tools/screenshot.sh res://tools/tests/agent6_test.tscn /abs/out.png 120 mobile 1280x720`
 ##   default view = third person on foot in a stiff breeze; `-- --agent6_view=vehicle_fp` = driver's seat.
@@ -19,6 +22,7 @@ var rig: CameraRig
 var car_a: Vehicle
 var car_b: Vehicle
 var car_c: Vehicle
+var car_d: Vehicle
 var wind_a: Node3D
 var wind_b: Node3D
 var dummy_driver: Node3D
@@ -42,6 +46,19 @@ var _recover_time := -1.0
 var _stagger_logged := false
 var _last_interaction := ""
 var _c_health := 0.0
+var _cam_events := 0
+var _last_shelter := -1.0
+var _d_was_asleep := false
+var _step_t := 0.0
+var _sprint_dir := Vector3.RIGHT
+var _v_acc := 0.0
+var _v_n := 0
+var _v_calm := 0.0
+var _done := false
+
+const CELLAR := Vector3(-20.0, 0.0, -35.0)
+const SPRINT_SPOT := Vector3(35.0, 0.0, 20.0)
+const HEADWIND := 16.0
 
 
 func _ready() -> void:
@@ -62,6 +79,7 @@ func _ready() -> void:
 	car_a = _spawn_car(&"sedan", Color(0.7, 0.08, 0.06), Vector3(5.0, 0.55, -6.0), PI if _view == "vehicle_fp" else 0.0, false)
 	car_b = _spawn_car(&"suv", Color(0.15, 0.3, 0.2), Vector3(-250.0, 0.55, 0.0), PI * 0.5, true)
 	car_c = _spawn_car(&"pickup", Color(0.12, 0.25, 0.6), Vector3(-4.5, 0.55, -12.0), PI * 0.5, true)
+	car_d = _spawn_car(&"hatchback", Color(0.85, 0.75, 0.2), Vector3(25.0, 0.55, -45.0), 0.3, true)
 	player = PlayerScene.instantiate() as Player
 	add_child(player)
 	rig = CameraRigScene.instantiate() as CameraRig
@@ -75,6 +93,8 @@ func _ready() -> void:
 	add_child(wind_b)
 	wind_b.global_position = Vector3(-270.0, 0.0, 0.0)
 	Events.interaction_available.connect(func(text: String) -> void: _last_interaction = text)
+	Events.camera_mode_changed.connect(func(_fp: bool) -> void: _cam_events += 1)
+	Events.player_shelter_changed.connect(func(p: float) -> void: _last_shelter = p)
 	Events.player_knocked_down.connect(func() -> void: print("RUN_LOG event player_knocked_down t=%.2f" % _t))
 	Events.player_recovered.connect(func() -> void:
 		_recover_time = _t
@@ -120,9 +140,17 @@ func _build_world() -> void:
 	var ground := StaticBody3D.new()
 	ground.collision_layer = GameConst.LAYER_WORLD
 	ground.collision_mask = 0
-	var gcs := CollisionShape3D.new()
-	gcs.shape = WorldBoundaryShape3D.new()
-	ground.add_child(gcs)
+	# four slabs around a storm-cellar pit (a basement reached through a ground hatch)
+	var p0 := Vector2(CELLAR.x - 2.0, CELLAR.z - 2.0)
+	var p1 := Vector2(CELLAR.x + 2.0, CELLAR.z + 2.0)
+	for r: Rect2 in [Rect2(-350.0, -350.0, p0.x + 350.0, 700.0), Rect2(p1.x, -350.0, 350.0 - p1.x, 700.0),
+			Rect2(p0.x, -350.0, 4.0, p0.y + 350.0), Rect2(p0.x, p1.y, 4.0, 350.0 - p1.y)]:
+		var gcs := CollisionShape3D.new()
+		var slab := BoxShape3D.new()
+		slab.size = Vector3(r.size.x, 1.0, r.size.y)
+		gcs.shape = slab
+		gcs.position = Vector3(r.position.x + r.size.x * 0.5, -0.5, r.position.y + r.size.y * 0.5)
+		ground.add_child(gcs)
 	var grass := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(700.0, 700.0)
@@ -154,6 +182,20 @@ func _build_world() -> void:
 	zone.base_protection = 0.85
 	zone.position = hut + Vector3(0.0, 1.35, 0.0)
 	add_child(zone)
+	# storm cellar: floor at BASEMENT_FLOOR_Y, concrete walls up to the ground slabs
+	var fy := GameConst.BASEMENT_FLOOR_Y
+	_static_box(CELLAR + Vector3(0.0, fy - 0.1, 0.0), Vector3(4.4, 0.2, 4.4), 0.0, &"concrete", GameConst.LAYER_WORLD)
+	var wall_h := -fy
+	for k: int in 4:
+		var side := Vector3.RIGHT.rotated(Vector3.UP, k * PI * 0.5)
+		var along := Vector3(absf(side.z), 0.0, absf(side.x))
+		_static_box(CELLAR + side * 2.1 + Vector3(0.0, fy + wall_h * 0.5, 0.0), along * 4.4 + side.abs() * 0.2 + Vector3(0.0, wall_h, 0.0), 0.0, &"concrete", GameConst.LAYER_WORLD)
+	var cellar_zone := ShelterZone.new()
+	cellar_zone.size = Vector3(3.8, 3.2, 3.8)
+	cellar_zone.is_basement = true
+	cellar_zone.base_protection = 0.95
+	cellar_zone.position = CELLAR + Vector3(0.0, fy + 1.6, 0.0)
+	add_child(cellar_zone)
 
 
 func _static_box(pos: Vector3, size: Vector3, tilt: float, mat: StringName, layer: int) -> void:
@@ -226,7 +268,12 @@ func _physics_process(delta: float) -> void:
 		4:
 			if _t > 8.3:
 				_check("interaction_text", _last_interaction == "Сесть в машину", "HUD text='%s'" % _last_interaction)
+				# storm with rain: automatic headlights and wipers once someone drives
+				Disaster.force_phase(GameConst.DisasterPhase.STORM_WARNING)
+				rain_amount = 0.6
+				add_to_group(&"weather_system")
 				car_a.interact(player)
+				rig.toggle_camera()
 				_check("player_enter", player.is_in_vehicle() and PlayerInput.context == PlayerInput.Context.IN_VEHICLE and GameState.focus_node == car_a,
 					"in_vehicle=%s context=%d focus=%s" % [player.is_in_vehicle(), PlayerInput.context, GameState.focus_node.name if GameState.focus_node else "null"])
 				PlayerInput.throttle_axis = 1.0
@@ -234,6 +281,11 @@ func _physics_process(delta: float) -> void:
 				_step = 5
 		5:
 			if _t > 10.5:
+				var head := car_a.get_global_transform_interpolated() * car_a.driver_head_local
+				_check("storm_lights_wipers", car_a.are_lights_on() and car_a.are_wipers_on(), "storm=%s rain=%.2f lights=%s wipers=%s" % [Disaster.is_storm(), Vehicle.get_rain_intensity(), car_a.are_lights_on(), car_a.are_wipers_on()])
+				_check("camera_first_person", rig.is_first_person() and _cam_events >= 1 and (rig.camera.cull_mask & Player.AVATAR_LAYER) == 0 and rig.camera.global_position.distance_to(head) < 0.5,
+					"fp=%s events=%d avatar hidden=%s eye→head %.2f m" % [rig.is_first_person(), _cam_events, (rig.camera.cull_mask & Player.AVATAR_LAYER) == 0, rig.camera.global_position.distance_to(head)])
+				rig.toggle_camera()
 				var moved := car_a.global_position.distance_to(_start_pos)
 				_check("player_drives", moved > 4.0 and _last_interaction == "Выйти", "moved %.1f m by PlayerInput, HUD text='%s'" % [moved, _last_interaction])
 				PlayerInput.throttle_axis = -1.0
@@ -246,6 +298,10 @@ func _physics_process(delta: float) -> void:
 				var dist := player.global_position.distance_to(car_a.global_position)
 				_check("player_exit", not player.is_in_vehicle() and PlayerInput.context == PlayerInput.Context.ON_FOOT and GameState.focus_node == player and dist < 4.0,
 					"in_vehicle=%s context=%d dist=%.2f m knocked=%s" % [player.is_in_vehicle(), PlayerInput.context, dist, player.is_knocked_down()])
+				_check("camera_third_person", not rig.is_first_person() and _cam_events >= 2 and (rig.camera.cull_mask & Player.AVATAR_LAYER) != 0,
+					"fp=%s events=%d avatar visible=%s" % [rig.is_first_person(), _cam_events, (rig.camera.cull_mask & Player.AVATAR_LAYER) != 0])
+				Disaster.force_phase(GameConst.DisasterPhase.CALM)
+				rain_amount = 0.0
 				wind_a.global_position = player.global_position
 				wind_a.set(&"direction", Vector3(1.0, 0.0, 0.25))
 				_step = 7
@@ -278,19 +334,84 @@ func _physics_process(delta: float) -> void:
 			_check("debris_alarm", car_c.is_alarm_active() and car_c.health < _c_health, "alarm=%s health %.1f → %.1f" % [car_c.is_alarm_active(), _c_health, car_c.health])
 			car_c.wreck()
 			_check("wreck", car_c.is_wrecked() and not car_c.is_drivable() and car_c.get_interaction_text(player) == "", "wrecked=%s drivable=%s" % [car_c.is_wrecked(), car_c.is_drivable()])
+			player.teleport_to(Transform3D(Basis(), SPRINT_SPOT))
+			_step_t = _t
 			_step = 10
-		10:
+		10, 11:
+			# sprint toward _sprint_dir: 1.6 s calm, then 1.8 s into a headwind (camera-relative input)
+			var cam := get_viewport().get_camera_3d()
+			var cr := Vector3(cam.global_basis.x.x, 0.0, cam.global_basis.x.z).normalized()
+			var cf := Vector3(-cam.global_basis.z.x, 0.0, -cam.global_basis.z.z).normalized()
+			PlayerInput.touch_move = Vector2(_sprint_dir.dot(cr), _sprint_dir.dot(cf))
+			Input.action_press(&"sprint")
+			var el := _t - _step_t
+			if el > 1.0:
+				_v_acc += player.velocity.dot(_sprint_dir)
+				_v_n += 1
+			if _step == 11:
+				wind_a.global_position = player.global_position
+			if _step == 10 and el > 1.6:
+				_v_calm = _v_acc / maxf(_v_n, 1)
+				_v_acc = 0.0
+				_v_n = 0
+				wind_a.set(&"direction", -_sprint_dir)
+				wind_a.set(&"speed", HEADWIND)
+				_step_t = _t
+				_step = 11
+			elif _step == 11 and el > 1.8:
+				var v_head := _v_acc / maxf(_v_n, 1)
+				_check("sprint_headwind", _v_calm > 6.8 and v_head < _v_calm * 0.8 and v_head > 1.5 and not player.is_knocked_down(),
+					"sprint calm %.2f m/s, into a %.0f m/s headwind %.2f m/s, stamina %.0f" % [_v_calm, HEADWIND, v_head, player.stamina])
+				Input.action_release(&"sprint")
+				PlayerInput.touch_move = Vector2.ZERO
+				wind_a.set(&"speed", 0.0)
+				player.teleport_to(Transform3D(Basis(), Vector3(-10.0, 0.05, -20.0)))
+				_step_t = _t
+				_step = 12
+		12:
+			if _t - _step_t > 0.5:
+				_check("shelter_building", _last_shelter >= 0.8 and player.get_protection() >= 0.8 and not player.is_in_basement(),
+					"hut: event protection=%.2f player=%.2f basement=%s" % [_last_shelter, player.get_protection(), player.is_in_basement()])
+				# down the hatch into the storm cellar
+				player.teleport_to(Transform3D(Basis(), CELLAR + Vector3(0.0, GameConst.BASEMENT_FLOOR_Y + 0.05, 0.0)))
+				_step_t = _t
+				_step = 13
+		13:
+			if _t - _step_t > 0.8:
+				var muffle := float(rig.get(&"_muffle"))
+				_check("shelter_basement", player.is_in_basement() and _last_shelter >= 0.9 and player.global_position.y < -3.0 and muffle > 0.5,
+					"cellar: basement=%s event protection=%.2f y=%.2f muffle=%.2f" % [player.is_in_basement(), _last_shelter, player.global_position.y, muffle])
+				player.teleport_to(Transform3D(Basis(), car_d.global_transform * Vector3(2.0, -0.53, 0.0)))
+				_step_t = _t
+				_step = 14
+		14:
+			if _t - _step_t > 0.5:
+				car_d.interact(player)
+				_check("parked_enter", _d_was_asleep and player.is_in_vehicle() and player.current_vehicle == car_d and not car_d.is_alarm_active(),
+					"parked hatchback slept=%s, HUD text before='%s', in_vehicle=%s alarm=%s" % [_d_was_asleep, _last_interaction if player.is_in_vehicle() else "", player.is_in_vehicle(), car_d.is_alarm_active()])
+				_step_t = _t
+				_step = 15
+		15:
+			if _t - _step_t > 0.6:
+				car_d.interact(player)
+				_check("parked_exit", not player.is_in_vehicle() and PlayerInput.context == PlayerInput.Context.ON_FOOT and player.global_position.distance_to(car_d.global_position) < 4.0,
+					"in_vehicle=%s context=%d dist=%.2f m" % [player.is_in_vehicle(), PlayerInput.context, player.global_position.distance_to(car_d.global_position)])
+				_step = 16
+		16:
 			if _t < 27.0:
 				return
 			_check("wind_push", _b_max_disp > 2.0 and _b_woke, "parked SUV at the radius of maximum wind of a 90 m/s vortex: slid from %.1f m/s, max displacement %.1f m, max height %.1f m, woke=%s" % [_b_slide_wind, _b_max_disp, _b_max_height, _b_woke])
 			wind_b.set(&"speed", 0.0)
 			print("RUN_LOG stats max_wind=%.1f closest=%.1f distance=%.1f" % [float(GameState.stats.get("max_wind_survived", 0.0)), float(GameState.stats.get("closest_approach", -1.0)), float(GameState.stats.get("distance_travelled", 0.0))])
 			print("RUN_LOG SUMMARY passed=%d failed=%d" % [_passed, _failed])
-			_step = 11
+			_done = true
+			_step = 17
 
 
 func _track_car_b() -> void:
-	if _step < 11:
+	if car_d.sleeping:
+		_d_was_asleep = true
+	if not _done:
 		wind_b.set(&"speed", clampf((_t - 13.0) * 15.0, 0.0, 90.0))
 	if not car_b.sleeping:
 		_b_woke = true

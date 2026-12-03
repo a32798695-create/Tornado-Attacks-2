@@ -10,10 +10,16 @@ signal pedestrian_spawned(ped: Pedestrian)
 const PEDESTRIAN_SCENE: PackedScene = preload("res://ai/pedestrian.tscn")
 const MAINTENANCE_INTERVAL := 0.25
 const MIN_SPACING := 1.6
+const FALL_LIMIT_Y := -25.0
+const INITIAL_SPAWNS_PER_TICK := 6
+const INITIAL_MAX_TICKS := 40
 
 ## ≥ 0 overrides Settings.q(&"npc_count").
 @export var count_override: int = -1
 @export var spawn_radius_min: float = 40.0
+## Inner radius of the first fill (session start, under the loading overlay: in view allowed).
+@export var initial_radius_min: float = 8.0
+@export var initial_radius_max: float = 100.0
 @export var spawn_radius_max: float = 150.0
 @export var despawn_radius: float = 185.0
 ## Never spawn / despawn inside the camera frustum (closer than despawn_radius).
@@ -34,6 +40,8 @@ var _rng := RandomNumberGenerator.new()
 var _maint: float = 0.0
 var _seed_counter: int = 0
 var _death_order: Array[Pedestrian] = []
+var _initial_done: bool = false
+var _initial_ticks: int = 0
 
 
 func _ready() -> void:
@@ -140,6 +148,9 @@ func _maintain() -> void:
 		if not is_instance_valid(p):
 			_active.remove_at(i)
 			continue
+		if p.global_position.y < FALL_LIMIT_Y and p.can_despawn():
+			recycle(p)
+			continue
 		if not p.is_dead():
 			alive += 1
 		if not p.can_despawn():
@@ -151,26 +162,58 @@ func _maintain() -> void:
 				alive -= 1
 			recycle(p)
 	_trim_corpses(focus, cam)
-	if alive < target_count:
-		var n := mini(spawns_per_tick, target_count - alive)
-		for k in n:
-			_try_spawn(focus, cam)
+	if alive >= target_count:
+		_initial_done = true
+		return
+	# the world streams in after the directors exist: wait for ground under the focus
+	if is_inf(_ground_y(focus)):
+		return
+	if not _initial_done:
+		# first fill: populate the whole neighbourhood at once (hidden by the loading overlay)
+		var made := 0
+		for k in INITIAL_SPAWNS_PER_TICK * 2:
+			if made >= mini(INITIAL_SPAWNS_PER_TICK, target_count - alive):
+				break
+			if _try_spawn(focus, cam, initial_radius_min, initial_radius_max, false):
+				made += 1
+		_initial_ticks += 1
+		if _initial_ticks >= INITIAL_MAX_TICKS:
+			_initial_done = true
+		return
+	for k in mini(spawns_per_tick, target_count - alive):
+		_try_spawn(focus, cam, spawn_radius_min, spawn_radius_max, avoid_view)
 
 
-func _try_spawn(focus: Vector3, cam: Camera3D) -> void:
+func _try_spawn(focus: Vector3, cam: Camera3D, rmin: float, rmax: float, check_view: bool) -> bool:
 	for attempt in 4:
-		var r := SidewalkGraph.random_point_near(_rng, focus, spawn_radius_min, spawn_radius_max)
+		var r := SidewalkGraph.random_point_near(_rng, focus, rmin, rmax)
 		if not r.get("ok", false):
 			continue
 		var pos: Vector3 = r["pos"]
-		pos.y = GameConst.GROUND_Y
-		if avoid_view and _in_view(cam, pos + Vector3.UP):
+		var gy := _ground_y(pos)
+		if is_inf(gy):
+			continue
+		pos.y = gy + 0.02
+		if check_view and _in_view(cam, pos + Vector3.UP):
 			continue
 		if not _spacing_ok(pos):
 			continue
 		var panic := Disaster.phase >= GameConst.DisasterPhase.TORNADO_FORMING
 		spawn_pedestrian(pos, -1, panic)
-		return
+		return true
+	return false
+
+
+## Height of walkable ground (world / building floor) under `pos`, INF when nothing is loaded there
+## or the spot is covered (roof, wall top).
+func _ground_y(pos: Vector3) -> float:
+	var top := Vector3(pos.x, GameConst.GROUND_Y + 4.0, pos.z)
+	var q := PhysicsRayQueryParameters3D.create(top, Vector3(pos.x, GameConst.GROUND_Y - 8.0, pos.z), GameConst.MASK_STATIC)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return INF
+	var y: float = (hit["position"] as Vector3).y
+	return y if y < GameConst.GROUND_Y + 1.2 else INF
 
 
 func _spacing_ok(pos: Vector3) -> bool:

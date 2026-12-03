@@ -88,7 +88,7 @@ func setup(ids: Array[StringName], variants: PackedInt32Array, local_xforms: Arr
 		var b := Vector2i(floori(wx.origin.x / BUCKET), floori(wx.origin.z / BUCKET))
 		if not _buckets.has(b):
 			_buckets[b] = PackedInt32Array()
-		(_buckets[b] as PackedInt32Array).append(i)
+		_buckets[b].append(i)
 		var sz := PropCatalog.get_size(_ids[i]) * wx.basis.get_scale()
 		var bb := AABB(wx.origin - Vector3(sz.x * 0.5, 0.0, sz.z * 0.5), sz)
 		_bounds = bb if first else _bounds.merge(bb)

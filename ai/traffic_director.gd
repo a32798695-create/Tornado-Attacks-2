@@ -9,6 +9,9 @@ extends Node3D
 signal car_spawned(vehicle: Node3D)
 
 const MAINTENANCE_INTERVAL := 0.5
+const FALL_LIMIT_Y := -25.0
+const INITIAL_SPAWNS_PER_TICK := 3
+const INITIAL_MAX_TICKS := 20
 const TYPES: Array[StringName] = [&"sedan", &"hatchback", &"suv", &"pickup", &"van", &"bus", &"police"]
 const TYPE_WEIGHTS: Array[float] = [34.0, 20.0, 20.0, 10.0, 8.0, 3.0, 3.0]
 const PAINT: Array[Color] = [
@@ -21,6 +24,9 @@ const PAINT: Array[Color] = [
 ## ≥ 0 overrides Settings.q(&"traffic_count").
 @export var count_override: int = -1
 @export var spawn_radius_min: float = 70.0
+## Ring of the first fill at session start (in view allowed).
+@export var initial_radius_min: float = 25.0
+@export var initial_radius_max: float = 190.0
 @export var spawn_radius_max: float = 260.0
 @export var despawn_radius: float = 320.0
 @export var avoid_view: bool = true
@@ -37,6 +43,8 @@ var _scene_checked: bool = false
 var _cars: Array[Node3D] = []
 var _rng := RandomNumberGenerator.new()
 var _maint: float = 0.0
+var _initial_done: bool = false
+var _initial_ticks: int = 0
 
 
 func _ready() -> void:
@@ -49,7 +57,7 @@ func _ready() -> void:
 # =====================================================================================
 # Public API
 # =====================================================================================
-## Spawns a driven car on the lane spot nearest to `pos` heading along `dir`. Null on failure.
+## Spawns a driven car at `pos` (a point on the road surface) heading along `dir`. Null on failure.
 func spawn_car(pos: Vector3, dir: Vector3, speed: float = 0.0, type: StringName = &"", color: Color = Color(0, 0, 0, 0)) -> Node3D:
 	var t := type if type != &"" else _random_type()
 	var c := color if color.a > 0.0 else PAINT[_rng.randi() % PAINT.size()]
@@ -59,8 +67,9 @@ func spawn_car(pos: Vector3, dir: Vector3, speed: float = 0.0, type: StringName 
 	var d := Vector3(dir.x, 0.0, dir.z).normalized()
 	if d == Vector3.ZERO:
 		d = Vector3.BACK
+	var xf := Transform3D(Basis.looking_at(-d, Vector3.UP), Vector3(pos.x, pos.y + 0.55, pos.z))
+	car.transform = global_transform.affine_inverse() * xf
 	add_child(car)
-	car.global_transform = Transform3D(Basis.looking_at(-d, Vector3.UP), Vector3(pos.x, GameConst.GROUND_Y + 0.55, pos.z))
 	car.reset_physics_interpolation()
 	var drv := AIDriver.new()
 	car.add_child(drv)
@@ -119,29 +128,61 @@ func _maintain() -> void:
 			continue
 		var p := car.global_position
 		var d := Vector2(p.x - focus.x, p.z - focus.z).length()
-		if d > despawn_radius and not (avoid_view and d < despawn_radius * 1.4 and _in_view(cam, p)):
+		var far := d > despawn_radius and not (avoid_view and d < despawn_radius * 1.4 and _in_view(cam, p))
+		if far or p.y < FALL_LIMIT_Y:
 			_cars.remove_at(i)
 			despawned_total += 1
 			car.queue_free()
-	if _cars.size() < target_count and _scene_available():
-		_try_spawn(focus, cam)
+	if _cars.size() >= target_count:
+		_initial_done = true
+		return
+	if not _scene_available() or is_inf(_ground_y(focus)):
+		return
+	if not _initial_done:
+		var made := 0
+		for k in INITIAL_SPAWNS_PER_TICK * 2:
+			if made >= INITIAL_SPAWNS_PER_TICK or _cars.size() >= target_count:
+				break
+			if _try_spawn(focus, cam, initial_radius_min, initial_radius_max, false):
+				made += 1
+		_initial_ticks += 1
+		if _initial_ticks >= INITIAL_MAX_TICKS:
+			_initial_done = true
+		return
+	_try_spawn(focus, cam, spawn_radius_min, spawn_radius_max, avoid_view)
 
 
-func _try_spawn(focus: Vector3, cam: Camera3D) -> void:
+func _try_spawn(focus: Vector3, cam: Camera3D, rmin: float, rmax: float, check_view: bool) -> bool:
 	for attempt in 4:
-		var r := LaneGraph.random_spot(_rng, focus, spawn_radius_min, spawn_radius_max)
+		var r := LaneGraph.random_spot(_rng, focus, rmin, rmax)
 		if not r.get("ok", false):
 			continue
 		var pos: Vector3 = r["pos"]
-		if avoid_view and _in_view(cam, pos + Vector3.UP):
+		var gy := _ground_y(pos)
+		if is_inf(gy):
+			continue
+		pos.y = gy
+		if check_view and _in_view(cam, pos + Vector3.UP):
 			continue
 		if not _spacing_ok(pos):
 			continue
 		var a: Vector2i = r["a"]
 		var b: Vector2i = r["b"]
 		var speed := LaneGraph.speed_limit(a, b) * _rng.randf_range(0.5, 0.8)
-		spawn_car(pos, r["dir"], speed)
-		return
+		if spawn_car(pos, r["dir"], speed) != null:
+			return true
+	return false
+
+
+## Road surface height under `pos`, INF when no ground is loaded there (or something covers it).
+func _ground_y(pos: Vector3) -> float:
+	var top := Vector3(pos.x, GameConst.GROUND_Y + 4.0, pos.z)
+	var q := PhysicsRayQueryParameters3D.create(top, Vector3(pos.x, GameConst.GROUND_Y - 8.0, pos.z), GameConst.MASK_STATIC)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return INF
+	var y: float = (hit["position"] as Vector3).y
+	return y if y < GameConst.GROUND_Y + 1.0 else INF
 
 
 func _spacing_ok(pos: Vector3) -> bool:

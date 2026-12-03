@@ -9,6 +9,7 @@ extends Node3D
 const VEHICLE_SCENE := "res://vehicles/vehicle.tscn"
 const PROXY_RANGE := 230.0
 const MOVED_DISTANCE := 3.0
+const RELEASE_MARGIN := 20.0
 
 static var _scene: PackedScene = null
 static var _scene_checked := false
@@ -112,58 +113,68 @@ func rebuild_proxies() -> void:
 		_mmis[key] = mmi
 
 
-## Switches between proxies and real physics vehicles. Returns the number of vehicles created.
-## `budget_usec` is an absolute Time.get_ticks_usec() deadline; unfinished work resumes next call.
-func update_real(on: bool, deadline_usec: int) -> int:
-	real_mode = on
+## Makes the wanted parked cars within `radii[k]` of any `points[k]` (focus, tornadoes) real physics
+## vehicles (at most `max_new` this call, until `deadline_usec`) and turns untouched real cars that
+## are farther than radius + RELEASE_MARGIN from every point back into proxies. Returns cars created.
+func update_near(points: PackedVector3Array, radii: PackedFloat32Array, deadline_usec: int, max_new: int) -> int:
 	var created := 0
-	if not on:
-		var changed := false
-		for slot: int in _real.keys():
-			var car: Node3D = _real[slot]
-			if is_instance_valid(car) and not _is_untouched(slot, car):
-				_consumed[_key(slot)] = true
-			elif is_instance_valid(car):
-				car.queue_free()
+	var changed := false
+	for slot: int in _real.keys():
+		var car: Node3D = _real[slot]
+		if not is_instance_valid(car):
+			_consumed[_key(slot)] = true       # wrecked / despawned by someone else
 			_real.erase(slot)
 			changed = true
-		if changed:
-			rebuild_proxies()
-		return 0
+		elif not _near(slot, points, radii, RELEASE_MARGIN):
+			if _is_untouched(slot, car):
+				car.queue_free()
+			else:
+				_consumed[_key(slot)] = true
+			_real.erase(slot)
+			changed = true
 	var scene := vehicle_scene()
-	if scene == null or _container == null:
-		return 0
-	var changed2 := false
-	for i in _slots.size():
-		if Time.get_ticks_usec() > deadline_usec:
-			break
-		if _real.has(i) or not _wanted(i):
-			continue
-		var v := _slots[i]
-		var car := scene.instantiate() as Node3D
-		if car == null:
-			return created
-		car.set(&"vehicle_type", v["type"])
-		car.set(&"paint_color", v["color"])
-		car.set(&"parked", true)
-		var proxy := WorldAssets.vehicle_proxy(v["type"], v["color"])
-		var xf: Transform3D = v["xform"]
-		car.transform = Transform3D(xf.basis, xf.origin + _origin + Vector3(0.0, float(proxy["ground_offset"]) + 0.08, 0.0))
-		car.name = "Parked_%s" % _key(i)
-		_container.add_child(car)
-		_real[i] = car
-		created += 1
-		changed2 = true
-	if changed2:
+	if scene != null and _container != null:
+		for i in _slots.size():
+			if created >= max_new or Time.get_ticks_usec() > deadline_usec:
+				break
+			if _real.has(i) or not _wanted(i) or not _near(i, points, radii, 0.0):
+				continue
+			var car := scene.instantiate() as Node3D
+			if car == null:
+				break
+			var v := _slots[i]
+			car.set(&"vehicle_type", v["type"])
+			car.set(&"paint_color", v["color"])
+			car.set(&"parked", true)
+			var proxy := WorldAssets.vehicle_proxy(v["type"], v["color"])
+			var xf: Transform3D = v["xform"]
+			car.transform = Transform3D(xf.basis, xf.origin + _origin + Vector3(0.0, float(proxy["ground_offset"]) + 0.08, 0.0))
+			car.name = "Parked_%s" % _key(i)
+			_container.add_child(car)
+			_real[i] = car
+			created += 1
+			changed = true
+	if changed:
 		rebuild_proxies()
+	real_mode = not _real.is_empty()
 	return created
 
 
-func has_pending_real() -> bool:
-	if not real_mode or vehicle_scene() == null:
+## True when a wanted car near the points has no real vehicle yet.
+func has_pending_near(points: PackedVector3Array, radii: PackedFloat32Array) -> bool:
+	if vehicle_scene() == null:
 		return false
 	for i in _slots.size():
-		if not _real.has(i) and _wanted(i):
+		if not _real.has(i) and _wanted(i) and _near(i, points, radii, 0.0):
+			return true
+	return false
+
+
+func _near(i: int, points: PackedVector3Array, radii: PackedFloat32Array, margin: float) -> bool:
+	var p: Vector3 = (_slots[i]["xform"] as Transform3D).origin + _origin
+	for k in points.size():
+		var r := radii[k] + margin
+		if Vector2(p.x - points[k].x, p.z - points[k].z).length_squared() <= r * r:
 			return true
 	return false
 

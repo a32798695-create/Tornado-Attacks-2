@@ -24,7 +24,10 @@ const INITIAL_RADIUS_MAX := 2
 const MENU_RADIUS_MAX := 2
 const MAX_PENDING_BUILDS := 4
 const INTERIOR_RADIUS := 80.0
-const REAL_VEHICLE_DISTANCE := 70.0
+const REAL_VEHICLE_RADIUS := 45.0
+const TORNADO_VEHICLE_RADIUS := 110.0
+const MAX_REAL_VEHICLES := 40
+const MAX_NEW_VEHICLES_PER_FRAME := 2
 const SLOW_INTERVAL := 0.25
 const INTERIOR_DETAIL_SCALE: Array[float] = [0.6, 0.8, 1.0, 1.0]
 ## [construction, style, roof] combos generated once on the main thread to fill Assets' caches.
@@ -83,6 +86,7 @@ var _foliage_density := 1.0
 var _view_distance := 650.0
 var _far_enabled := true
 var _interior_density := 1.0
+var _tornadoes: Array[Node3D] = []
 var _stat := {
 	"chunks_built": 0, "plan_usec": 0, "assets_usec": 0, "build_usec": 0, "max_build_usec": 0,
 	"max_frame_usec": 0, "unloaded": 0, "initial_msec": 0, "start_msec": 0,
@@ -105,6 +109,10 @@ func _ready() -> void:
 	_wet = menu_mode or Disaster.phase != GameConst.DisasterPhase.CALM
 	Events.quality_changed.connect(_on_quality_changed)
 	Events.disaster_phase_changed.connect(_on_phase_changed)
+	Events.tornado_spawned.connect(func(t: Node3D) -> void:
+		if not _tornadoes.has(t):
+			_tornadoes.append(t))
+	Events.tornado_dissipated.connect(func(t: Node3D) -> void: _tornadoes.erase(t))
 
 
 func _exit_tree() -> void:
@@ -478,19 +486,38 @@ func _slow_update(deadline: int) -> void:
 				break
 
 
+## Real (physics) parked cars only near the focus and near live tornadoes (so they can be thrown);
+## everything else stays a static proxy. Capped in total and per frame.
 func _vehicle_update(deadline: int) -> void:
 	if ParkedVehicles.vehicle_scene() == null:
 		return
-	var fp := Vector2(_focus_pos.x, _focus_pos.z)
+	var pts := PackedVector3Array([_focus_pos])
+	var radii := PackedFloat32Array([REAL_VEHICLE_RADIUS])
+	for t in _tornadoes:
+		if is_instance_valid(t) and t.is_inside_tree():
+			pts.append(t.global_position)
+			radii.append(TORNADO_VEHICLE_RADIUS)
+	var real := 0
+	for c: Vector2i in _chunks:
+		var ch: WorldChunk = _chunks[c]
+		if ch.parked != null:
+			real += ch.parked.get_real_count()
+	var budget := mini(MAX_NEW_VEHICLES_PER_FRAME, MAX_REAL_VEHICLES - real)
+	var dl := maxi(deadline, Time.get_ticks_usec() + 1200)
 	for c: Vector2i in _chunks:
 		var ch: WorldChunk = _chunks[c]
 		if not ch.finished or ch.parked == null:
 			continue
-		if _rect_dist(c, fp) <= REAL_VEHICLE_DISTANCE:
-			if not ch.parked.real_mode or ch.parked.has_pending_real():
-				ch.parked.update_real(true, maxi(deadline, Time.get_ticks_usec() + 1200))
-		elif ch.parked.real_mode:
-			ch.parked.update_real(false, deadline)
+		if not ch.parked.real_mode and not _chunk_near(c, pts, radii):
+			continue
+		budget -= ch.parked.update_near(pts, radii, dl, maxi(budget, 0))
+
+
+func _chunk_near(c: Vector2i, pts: PackedVector3Array, radii: PackedFloat32Array) -> bool:
+	for k in pts.size():
+		if _rect_dist(c, Vector2(pts[k].x, pts[k].z)) <= radii[k]:
+			return true
+	return false
 
 
 # ------------------------------------------------------------------ settings / weather

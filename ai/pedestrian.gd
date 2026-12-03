@@ -106,10 +106,19 @@ var _door: Vector3 = Vector3.ZERO
 var _calm_time: float = 0.0
 var _resume_state: int = State.FLEE
 var _died: bool = false
+var _activated: bool = false
 
 
 func _ready() -> void:
 	_ensure_built()
+	if not _activated:
+		_auto_activate.call_deferred()
+
+
+## Stand-alone use (placed in a scene without a director): activate with an id-based seed.
+func _auto_activate() -> void:
+	if not _activated and is_inside_tree():
+		activate(int(get_instance_id() % 100000) + 1, global_position)
 
 
 func _enter_tree() -> void:
@@ -130,6 +139,9 @@ func _exit_tree() -> void:
 ## `panic` = spawn already aware of the storm (e.g. leaving an abandoned car).
 func activate(seed_in: int, pos: Vector3, panic: bool = false) -> void:
 	_ensure_built()
+	_activated = true
+	if rig.is_ragdoll():
+		rig.stop_ragdoll()
 	release_reservations()
 	seed_value = seed_in
 	_rng.seed = hash(seed_in) & 0x7fffffff
@@ -149,6 +161,10 @@ func activate(seed_in: int, pos: Vector3, panic: bool = false) -> void:
 	_reaction_timer = -1.0
 	_threat = {}
 	_flee_dir = Vector3.ZERO
+	_face_dir = Vector3.ZERO
+	_calm_time = 0.0
+	_vehicle = null
+	_shelter = null
 	_has_target = false
 	_node = SidewalkGraph.NONE
 	_prev_node = SidewalkGraph.NONE
@@ -293,9 +309,7 @@ func _ensure_built() -> void:
 	rig.ragdoll_recycled.connect(_on_ragdoll_recycled)
 	_ray.collision_mask = RAY_MASK
 	_ray.exclude = [get_rid()]
-	if seed_value == 0:
-		seed_value = int(get_instance_id() % 100000)
-		rig.setup(seed_value)
+	set_physics_process(false)
 
 
 func _set_physical(on: bool) -> void:
@@ -689,7 +703,8 @@ func _tick_enter_building() -> void:
 
 
 func _exit_building() -> void:
-	if _sirens_heard and Disaster.phase < GameConst.DisasterPhase.AFTERMATH:
+	var storm := Disaster.phase >= GameConst.DisasterPhase.STORM_WARNING and Disaster.phase < GameConst.DisasterPhase.AFTERMATH
+	if Disaster.sirens_active or storm:
 		state_time = 0.0
 		_duration = 10.0
 		return

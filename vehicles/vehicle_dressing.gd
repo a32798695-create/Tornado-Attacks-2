@@ -142,48 +142,59 @@ func ensure_cockpit() -> void:
 	add_child(_cockpit)
 	var h := _driver_head
 	var w := _dims.x
-	# windshield base = wiper pivot line; the cabin box is centred at -0.05·length (Assets layout)
+	# Cabin frame from the published parts (Assets layout: head = cabin centre + 0.15, wipers at the
+	# windshield base = cabin centre - 0.35·cabin height, glass from wiper + 0.05, cabin centred at -0.05·length).
 	var shield_z := h.z + 0.92
+	var wiper_y := h.y - 0.35
 	if not _wiper_pivots.is_empty():
 		shield_z = _wiper_pivots[0].position.z - 0.035
+		wiper_y = _wiper_pivots[0].position.y
+	var cabin_c := h.y - 0.15
+	var cabin_h := clampf((cabin_c - wiper_y) / 0.35, 0.4, 2.0)
+	var roof_y := cabin_c + cabin_h * 0.5
+	var floor_y := cabin_c - cabin_h * 0.5 + 0.02
+	var glass_y := wiper_y + 0.05
+	var dash_top := glass_y - 0.015
 	var cab_rear := -shield_z - _dims.z * 0.1
 	var dash_near := h.z + 0.49
 	var dash_far := maxf(shield_z + 0.02, dash_near + 0.3)
-	var tray_y := h.y - 0.43
+	var side_x := w * 0.45 - 0.05
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, h.y - 0.6, (dash_near + dash_far) * 0.5)), Vector3(w * 0.86, 0.38, dash_far - dash_near))  # dashboard
-	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, tray_y, (cab_rear + dash_near) * 0.5)), Vector3(w * 0.88, 0.02, dash_near - cab_rear))     # floor over the body top
-	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, h.y + 0.03, h.z + 0.74)), Vector3(0.22, 0.06, 0.03))                                      # mirror
-	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, tray_y + 0.08, h.z + 0.1)), Vector3(0.24, 0.16, 0.8))                                    # console
+	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, (floor_y + dash_top) * 0.5 - 0.01, (dash_near + dash_far) * 0.5)), Vector3(w * 0.86, dash_top - floor_y + 0.02, dash_far - dash_near))  # dashboard
+	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, floor_y - 0.01, (cab_rear + dash_near) * 0.5)), Vector3(w * 0.88, 0.02, dash_near - cab_rear))  # floor over the body top
+	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, roof_y - 0.1, shield_z - 0.18)), Vector3(0.22, 0.06, 0.03))                                  # mirror
+	Assets.add_box(st, Transform3D(Basis(), Vector3(0.0, floor_y + 0.07, h.z + 0.1)), Vector3(0.24, 0.14, 0.8))                                       # console
 	for sx: float in [-1.0, 1.0]:
-		Assets.add_box(st, Transform3D(Basis(), Vector3(sx * w * 0.445, h.y - 0.58, h.z - 0.05)), Vector3(0.05, 0.42, 1.5))  # door panel
+		Assets.add_box(st, Transform3D(Basis(), Vector3(sx * side_x, (floor_y + glass_y) * 0.5, (cab_rear + shield_z) * 0.5)), Vector3(0.04, glass_y - floor_y, shield_z - cab_rear))  # door trim
 	var shell_mi := _add_mesh(_cockpit, st.commit(), _material(&"interior"))
 	shell_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shell_mi.visibility_range_end = 30.0
 	# light headliner and pillar trim
 	var lst := SurfaceTool.new()
 	lst.begin(Mesh.PRIMITIVE_TRIANGLES)
-	Assets.add_box(lst, Transform3D(Basis(), Vector3(0.0, h.y + 0.14, (cab_rear + shield_z) * 0.5)), Vector3(w * 0.86, 0.035, shield_z - cab_rear))  # roof liner
+	Assets.add_box(lst, Transform3D(Basis(), Vector3(0.0, roof_y - 0.035, (cab_rear + shield_z) * 0.5)), Vector3(w * 0.86, 0.03, shield_z - cab_rear))  # roof liner
+	var pillar_h := roof_y - glass_y
 	for sx: float in [-1.0, 1.0]:
-		Assets.add_box(lst, Transform3D(Basis(Vector3.RIGHT, -0.5), Vector3(sx * w * 0.42, h.y - 0.1, shield_z - 0.14)), Vector3(0.07, 0.62, 0.07))  # A-pillar
-		Assets.add_box(lst, Transform3D(Basis(), Vector3(sx * w * 0.43, h.y - 0.1, h.z - 0.85)), Vector3(0.07, 0.5, 0.12))                      # B-pillar
+		Assets.add_box(lst, Transform3D(Basis(Vector3.RIGHT, -0.5), Vector3(sx * w * 0.42, glass_y + pillar_h * 0.5, shield_z - 0.16)), Vector3(0.07, pillar_h * 1.14, 0.07))  # A-pillar
+		Assets.add_box(lst, Transform3D(Basis(), Vector3(sx * w * 0.43, glass_y + pillar_h * 0.5, h.z - 0.85)), Vector3(0.07, pillar_h, 0.12))  # B-pillar
 	var liner_mi := _add_mesh(_cockpit, lst.commit(), _material(&"liner"))
 	liner_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	liner_mi.visibility_range_end = 30.0
 	# front seats: backrests and headrests rising from the floor (the seated body sits below it)
+	var back_top := minf(h.y - 0.05, roof_y - 0.25)
 	var sst := SurfaceTool.new()
 	sst.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for sx: float in [-1.0, 1.0]:
 		var x := absf(h.x) * sx
-		Assets.add_box(sst, Transform3D(Basis(Vector3.RIGHT, -0.2), Vector3(x, tray_y + 0.24, h.z - 0.4)), Vector3(0.5, 0.5, 0.11))   # backrest
-		Assets.add_box(sst, Transform3D(Basis(Vector3.RIGHT, -0.2), Vector3(x, h.y + 0.1, h.z - 0.5)), Vector3(0.26, 0.17, 0.09))     # headrest
+		Assets.add_box(sst, Transform3D(Basis(Vector3.RIGHT, -0.2), Vector3(x, (floor_y + back_top) * 0.5, h.z - 0.4)), Vector3(0.5, back_top - floor_y, 0.11))  # backrest
+		Assets.add_box(sst, Transform3D(Basis(Vector3.RIGHT, -0.2), Vector3(x, back_top + 0.1, h.z - 0.47)), Vector3(0.26, 0.15, 0.09))  # headrest
 	var seats_mi := _add_mesh(_cockpit, sst.commit(), Assets.get_material(&"fabric"))
 	seats_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	seats_mi.visibility_range_end = 30.0
 	var gst := SurfaceTool.new()
 	gst.begin(Mesh.PRIMITIVE_TRIANGLES)
-	Assets.add_box(gst, Transform3D(Basis(Vector3.RIGHT, -0.35), Vector3(h.x, h.y - 0.4, h.z + 0.52)), Vector3(0.32, 0.1, 0.02))
+	Assets.add_box(gst, Transform3D(Basis(Vector3.RIGHT, 0.35), Vector3(h.x, dash_top + 0.045, dash_near + 0.04)), Vector3(0.32, 0.1, 0.02))  # instrument cluster
 	var gauges_mi := _add_mesh(_cockpit, gst.commit(), _material(&"gauges"))
 	gauges_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gauges_mi.visibility_range_end = 30.0

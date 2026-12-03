@@ -93,7 +93,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_near_cooldown = maxf(_near_cooldown - delta, 0.0)
-	if not is_instance_valid(camera):
+	if not is_instance_valid(camera) or not camera.is_inside_tree():
 		camera = get_viewport().get_camera_3d()
 	if active and camera != null:
 		_timer -= delta
@@ -156,7 +156,7 @@ func flash_at(sky_pos: Vector3, intensity: float = 0.6) -> void:
 
 
 func _camera_position() -> Vector3:
-	if is_instance_valid(camera):
+	if is_instance_valid(camera) and camera.is_inside_tree():
 		return camera.global_position
 	return Vector3(0.0, 2.0, 0.0)
 

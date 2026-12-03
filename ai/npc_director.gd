@@ -135,6 +135,7 @@ func get_stats() -> Dictionary:
 		"ragdolls": RagdollPool.get_stats(), "ai_ticks": Pedestrian.perf_ticks,
 		"ai_avg_us": avg, "ai_max_us": Pedestrian.perf_max_usec,
 		"spawned": spawned_total, "recycled": recycled_total, "outdoor_in_view": _outdoor_in_view,
+		"knock": Pedestrian.knock_reasons.duplicate(),
 	}
 
 
@@ -191,10 +192,14 @@ func _maintain() -> void:
 		if _initial_ticks >= INITIAL_MAX_TICKS or outdoor >= target_count:
 			_initial_done = true
 		return
+	# view seeding: calm → people step out of doors in view; sirens / funnel forming → people come
+	# out to look at the sky (they hear the sirens, look up, scream and run back in or flee)
 	_seed_timer -= MAINTENANCE_INTERVAL
-	if _seed_timer <= 0.0 and Disaster.phase == GameConst.DisasterPhase.CALM and cam != null:
+	if _seed_timer <= 0.0 and Disaster.phase <= GameConst.DisasterPhase.TORNADO_FORMING and cam != null:
 		_seed_timer = SEED_INTERVAL
 		var want := min_in_view if min_in_view >= 0 else maxi(2, target_count / 6)
+		if Disaster.phase != GameConst.DisasterPhase.CALM:
+			want += 1
 		if _outdoor_in_view < want and _make_room(cap, focus, cam):
 			_spawn_at_door_in_view(focus, cam)
 	if outdoor >= target_count:
@@ -247,7 +252,8 @@ func _spawn_at_door_in_view(focus: Vector3, cam: Camera3D) -> bool:
 			continue
 		var e := sz.entry_point
 		var d := Vector2(e.x - focus.x, e.z - focus.z).length()
-		if d > 12.0 and d < VIEW_RANGE and _in_view(cam, e + Vector3.UP):
+		if d > 12.0 and d < VIEW_RANGE and _in_view(cam, e + Vector3.UP) \
+				and Wind.get_wind(e + Vector3.UP).length() < GameConst.STAGGER_WIND_SPEED * 1.2:
 			doors.append(e)
 	if doors.is_empty():
 		return false

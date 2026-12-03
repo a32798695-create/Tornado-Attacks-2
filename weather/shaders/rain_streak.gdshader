@@ -13,6 +13,7 @@ uniform float opacity = 0.3;
 uniform float brightness = 1.0;
 uniform float roundness : hint_range(0.0, 1.0) = 0.0;   // 0 thin streak, 1 round hailstone
 uniform float min_pixels = 1.5;                         // minimum on-screen width
+uniform float max_widen = 4.0;                          // cap on the AA widening (and alpha loss)
 uniform float near_fade = 2.2;                          // metres: closer streaks fade out
 
 varying float coverage;
@@ -20,8 +21,9 @@ varying float coverage;
 void vertex() {
 	float dist = length((MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz);
 	float half_width = max(abs(VERTEX.x) * length(MODEL_MATRIX[0].xyz), 0.0001);
-	float pixel = 2.0 * dist / max(PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y, 1.0);
-	float widen = max(1.0, 0.5 * min_pixels * pixel / half_width);
+	// abs(): RD renderers may flip Y in the projection (render-target correction)
+	float pixel = 2.0 * dist / max(abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y, 1.0);
+	float widen = clamp(0.5 * min_pixels * pixel / half_width, 1.0, max_widen);
 	VERTEX.x *= widen;
 	coverage = smoothstep(near_fade * 0.35, near_fade, dist) / widen;
 }

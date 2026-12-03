@@ -12,7 +12,7 @@ const MAINTENANCE_INTERVAL := 0.5
 const FALL_LIMIT_Y := -25.0
 const INITIAL_SPAWNS_PER_TICK := 3
 const INITIAL_MAX_TICKS := 20
-const LOCAL_INTERVAL := 3.0
+const LOCAL_INTERVAL := 2.0
 const SPAWN_CLEAR_MASK := GameConst.LAYER_BUILDING | GameConst.LAYER_PROP | GameConst.LAYER_VEHICLE | GameConst.LAYER_PLAYER | GameConst.LAYER_NPC | GameConst.LAYER_DEBRIS
 const TYPES: Array[StringName] = [&"sedan", &"hatchback", &"suv", &"pickup", &"van", &"bus", &"police"]
 const TYPE_WEIGHTS: Array[float] = [34.0, 20.0, 20.0, 10.0, 8.0, 3.0, 3.0]
@@ -31,7 +31,7 @@ const PAINT: Array[Color] = [
 @export var initial_radius_max: float = 150.0
 ## Cars wanted on the roads around the focus: when fewer drive within `local_radius`, one is
 ## spawned 70–120 m up the nearest road (out of view), heading toward the focus.
-@export var local_min: int = 3
+@export var local_min: int = 4
 @export var local_radius: float = 100.0
 @export var spawn_radius_max: float = 260.0
 @export var despawn_radius: float = 320.0
@@ -229,9 +229,16 @@ func _despawn_farthest_unseen(focus: Vector3, cam: Camera3D) -> void:
 		best.queue_free()
 
 
-## Spawns a car 70–120 m up the road nearest to the focus, driving toward it (out of view).
+## Spawns a car 70–120 m up a road next to the focus (half the time the road the camera looks
+## at), driving toward it — it enters the view after a few seconds.
 func _spawn_upstream(focus: Vector3, cam: Camera3D) -> bool:
-	var e := LaneGraph.nearest_edge(focus)
+	var anchor := focus
+	if cam != null and _rng.randf() < 0.6:
+		var f := -cam.global_basis.z
+		f.y = 0.0
+		if f.length_squared() > 0.01:
+			anchor = focus + f.normalized() * _rng.randf_range(15.0, 45.0)
+	var e := LaneGraph.nearest_edge(anchor)
 	if not e.get("ok", false):
 		return false
 	var a: Vector2i = e["a"]

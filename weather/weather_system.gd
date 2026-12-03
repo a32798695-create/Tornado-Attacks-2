@@ -310,11 +310,14 @@ func _apply_quality() -> void:
 
 
 func _on_quality_changed(_preset: int) -> void:
+	if not is_inside_tree():
+		return
 	_apply_quality()
 
 
 func _on_phase_changed(new_phase: int, _previous: int) -> void:
-	if menu_mode:
+	# also fires while the scene is being torn down (stop_session on exit / scene change)
+	if menu_mode or not is_inside_tree():
 		return
 	if Disaster.is_forcing or new_phase == GameConst.DisasterPhase.CALM:
 		_snap_pending = true
@@ -465,7 +468,7 @@ func _find_camera() -> Camera3D:
 
 
 func _camera_position() -> Vector3:
-	if is_instance_valid(_cam):
+	if is_instance_valid(_cam) and _cam.is_inside_tree():
 		return _cam.global_position
 	return Vector3(0.0, 2.0, 0.0)
 

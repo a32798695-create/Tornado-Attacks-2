@@ -15,7 +15,7 @@ const LENS_SHADER_PATH := "res://weather/shaders/lens_drops.gdshader"
 const AREA_HALF := 16.0          ## horizontal half-size of the rain box around the camera (m)
 const SPAWN_HEIGHT := 13.0       ## top of the rain box above the camera (m)
 const FALL_SPEED := 10.5         ## terminal velocity of big storm drops (m/s)
-const DROP_LIFETIME := 1.7
+const DROP_LIFETIME := 1.3       ## long enough to fall from the top of the box to the ground
 const RAIN_AHEAD := 5.0          ## rain box centre shift along the camera's horizontal forward (m)
 const RIPPLE_HALF := 10.0        ## half-size of the ripple patch on the ground (m)
 const RIPPLE_AHEAD := 7.0        ## the patch is centred this far ahead of the camera (m)
@@ -29,7 +29,7 @@ const SPLASH_MAX_CAMERA_HEIGHT := 30.0
 const HAIL_SPEED := 19.0
 const MAX_HORIZONTAL_DRIFT := 30.0
 const SHELTER_THRESHOLD := 0.3
-const STREAK_OPACITY := 0.32
+const STREAK_OPACITY := 0.36
 const HAIL_OPACITY := 0.85
 const RIPPLE_OPACITY := 0.24
 const STREAK_BRIGHTNESS := 1.3   ## streaks catch the sky light: a bit brighter than the scene
@@ -76,7 +76,7 @@ func _ready() -> void:
 
 	_drop_process = _make_fall_process(Vector3(AREA_HALF, SPAWN_HEIGHT * 0.45, AREA_HALF), FALL_SPEED, 3.0)
 	var drop_mesh := QuadMesh.new()
-	drop_mesh.size = Vector2(0.018, 0.55)
+	drop_mesh.size = Vector2(0.02, 0.6)
 	_drops = _make_emitter("Drops", drop_mesh, _streak_mat, _drop_process, DROP_LIFETIME, GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY)
 
 	_hail_process = _make_fall_process(Vector3(AREA_HALF * 0.8, SPAWN_HEIGHT * 0.45, AREA_HALF * 0.8), HAIL_SPEED, 6.0)
@@ -127,7 +127,7 @@ func refresh_quality() -> void:
 ## Per-frame update from WeatherSystem. `rain_amount`/`hail_amount` 0..1, `wind` = air velocity at
 ## the camera (m/s), `brightness` = scene light level used to tint the drops.
 func update_weather(cam: Camera3D, rain_amount: float, hail_amount: float, wind: Vector3, brightness: float, delta: float) -> void:
-	if cam == null:
+	if cam == null or not cam.is_inside_tree():
 		_set_emitter(_drops, 0.0)
 		_set_emitter(_hail, 0.0)
 		_set_emitter(_ripples, 0.0)

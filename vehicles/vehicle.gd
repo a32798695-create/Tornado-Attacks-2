@@ -69,6 +69,7 @@ const ALARM_DURATION := 20.0
 const DETAIL_DISTANCE := 70.0
 const ENGINE_AUDIO_DISTANCE := 75.0
 const WEATHER_GROUP := &"weather_system"
+const PARTS_CACHE_MAX := 64
 const MAX_DENTS := 14
 
 @export var vehicle_type: StringName = &"sedan"
@@ -90,6 +91,7 @@ var exit_left_local: Vector3 = Vector3.ZERO
 var rpm: float = 0.0
 var gear: int = 1
 
+static var _parts_cache := {}
 static var _rain_cached := 0.0
 static var _rain_cached_ms := -100000
 static var _physics_material: PhysicsMaterial = null
@@ -395,7 +397,16 @@ static func get_rain_intensity() -> float:
 # Construction
 # =====================================================================================
 func _build() -> void:
-	_parts = Assets.build_vehicle(vehicle_type, paint_color)
+	# parked/traffic cars come from small colour palettes: share the (never mutated) built parts —
+	# dents and wrecks swap in their own meshes / material overrides per car
+	var key := "%s|%s" % [vehicle_type, paint_color.to_html()]
+	if _parts_cache.has(key):
+		_parts = _parts_cache[key]
+	else:
+		_parts = Assets.build_vehicle(vehicle_type, paint_color)
+		if _parts_cache.size() >= PARTS_CACHE_MAX:
+			_parts_cache.clear()
+		_parts_cache[key] = _parts
 	_spec = SPECS.get(vehicle_type, SPECS[&"sedan"])
 	dimensions = _parts.get("dimensions", dimensions)
 	mass = float(_parts.get("mass", 1400.0))

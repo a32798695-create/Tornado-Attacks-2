@@ -1,7 +1,7 @@
 class_name WeatherRain
 extends Node3D
 ## Rain around the active camera (Agent 5) — res://weather/rain.tscn.
-## Slanted streaks, ground splashes, hail bursts and optional raindrops on the lens.
+## Slanted streaks, small ripple rings on the wet ground, hail and optional raindrops on the lens.
 ## WeatherSystem drives it every frame through update_weather().
 ##
 ## Cheap by construction: world-space GPU particles whose emitters follow the camera; the budget
@@ -16,14 +16,23 @@ const AREA_HALF := 16.0          ## horizontal half-size of the rain box around 
 const SPAWN_HEIGHT := 13.0       ## top of the rain box above the camera (m)
 const FALL_SPEED := 10.5         ## terminal velocity of big storm drops (m/s)
 const DROP_LIFETIME := 1.7
-const SPLASH_HALF := 12.0
+const RAIN_AHEAD := 5.0          ## rain box centre shift along the camera's horizontal forward (m)
+const RIPPLE_HALF := 10.0        ## half-size of the ripple patch on the ground (m)
+const RIPPLE_AHEAD := 7.0        ## the patch is centred this far ahead of the camera (m)
+const RIPPLE_SIZE := 0.24        ## quad size = max ripple diameter (m)
+const RIPPLE_HEIGHT := 0.03      ## above GROUND_Y (asphalt lies at 0, markings just above it)
+const RIPPLE_LIFETIME := 0.45
+const RIPPLE_BUDGET_SHARE := 0.045   ## ripples = rain_particles x share, clamped below
+const RIPPLE_MIN := 60
+const RIPPLE_MAX := 640
 const SPLASH_MAX_CAMERA_HEIGHT := 30.0
 const HAIL_SPEED := 19.0
 const MAX_HORIZONTAL_DRIFT := 30.0
 const SHELTER_THRESHOLD := 0.3
 const STREAK_OPACITY := 0.32
 const HAIL_OPACITY := 0.85
-const SPLASH_OPACITY := 0.45
+const RIPPLE_OPACITY := 0.24
+const STREAK_BRIGHTNESS := 1.3   ## streaks catch the sky light: a bit brighter than the scene
 
 ## Lens raindrops overlay (disabled for the menu background).
 @export var lens_drops_enabled: bool = true
@@ -35,13 +44,13 @@ var sheltered: bool = false
 var shelter_fade: float = 1.0
 
 var _drops: GPUParticles3D
-var _splashes: GPUParticles3D
+var _ripples: GPUParticles3D
 var _hail: GPUParticles3D
 var _drop_process: ParticleProcessMaterial
 var _hail_process: ParticleProcessMaterial
 var _streak_mat: ShaderMaterial
 var _hail_mat: ShaderMaterial
-var _splash_mat: ShaderMaterial
+var _ripple_mat: ShaderMaterial
 var _lens_layer: CanvasLayer
 var _lens_mat: ShaderMaterial
 var _lens_allowed: bool = true
@@ -61,9 +70,9 @@ func _ready() -> void:
 	_hail_mat.set_shader_parameter(&"tint", Color(0.92, 0.95, 1.0))
 	_hail_mat.set_shader_parameter(&"opacity", HAIL_OPACITY)
 	_hail_mat.set_shader_parameter(&"roundness", 0.7)
-	_splash_mat = ShaderMaterial.new()
-	_splash_mat.shader = load(SPLASH_SHADER_PATH) as Shader
-	_splash_mat.set_shader_parameter(&"opacity", SPLASH_OPACITY)
+	_ripple_mat = ShaderMaterial.new()
+	_ripple_mat.shader = load(SPLASH_SHADER_PATH) as Shader
+	_ripple_mat.set_shader_parameter(&"opacity", RIPPLE_OPACITY)
 
 	_drop_process = _make_fall_process(Vector3(AREA_HALF, SPAWN_HEIGHT * 0.45, AREA_HALF), FALL_SPEED, 3.0)
 	var drop_mesh := QuadMesh.new()
@@ -77,19 +86,19 @@ func _ready() -> void:
 	hail_mesh.size = Vector2(0.045, 0.14)
 	_hail = _make_emitter("Hail", hail_mesh, _hail_mat, _hail_process, 1.1, GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY)
 
-	var splash_process := ParticleProcessMaterial.new()
-	splash_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	splash_process.emission_box_extents = Vector3(SPLASH_HALF, 0.01, SPLASH_HALF)
-	splash_process.gravity = Vector3.ZERO
-	splash_process.initial_velocity_min = 0.0
-	splash_process.initial_velocity_max = 0.0
-	splash_process.scale_min = 0.6
-	splash_process.scale_max = 1.3
-	splash_process.color_initial_ramp = _alpha_ramp(0.35)
-	var splash_mesh := QuadMesh.new()
-	splash_mesh.size = Vector2(0.34, 0.2)
-	splash_mesh.center_offset = Vector3(0.0, 0.1, 0.0)
-	_splashes = _make_emitter("Splashes", splash_mesh, _splash_mat, splash_process, 0.32, GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD)
+	# ripples: small flat rings lying on the ground (no billboarding), short-lived
+	var ripple_process := ParticleProcessMaterial.new()
+	ripple_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	ripple_process.emission_box_extents = Vector3(RIPPLE_HALF, 0.0, RIPPLE_HALF)
+	ripple_process.gravity = Vector3.ZERO
+	ripple_process.initial_velocity_min = 0.0
+	ripple_process.initial_velocity_max = 0.0
+	ripple_process.scale_min = 0.6
+	ripple_process.scale_max = 1.0
+	ripple_process.color_initial_ramp = _alpha_ramp(0.4)
+	var ripple_mesh := PlaneMesh.new()
+	ripple_mesh.size = Vector2(RIPPLE_SIZE, RIPPLE_SIZE)
+	_ripples = _make_emitter("Ripples", ripple_mesh, _ripple_mat, ripple_process, RIPPLE_LIFETIME, GPUParticles3D.TRANSFORM_ALIGN_DISABLED)
 
 	_lens_layer = CanvasLayer.new()
 	_lens_layer.name = "LensDrops"
@@ -110,7 +119,7 @@ func _ready() -> void:
 func refresh_quality() -> void:
 	var budget := int(Settings.q(&"rain_particles"))
 	_drops.amount = maxi(budget, 64)
-	_splashes.amount = maxi(int(budget * 0.25), 48)
+	_ripples.amount = clampi(int(float(budget) * RIPPLE_BUDGET_SHARE), RIPPLE_MIN, RIPPLE_MAX)
 	_hail.amount = maxi(int(600.0 * float(Settings.q(&"particle_scale"))), 48)
 	_lens_allowed = lens_drops_enabled and int(Settings.q(&"sky_quality")) >= 1
 
@@ -121,7 +130,7 @@ func update_weather(cam: Camera3D, rain_amount: float, hail_amount: float, wind:
 	if cam == null:
 		_set_emitter(_drops, 0.0)
 		_set_emitter(_hail, 0.0)
-		_set_emitter(_splashes, 0.0)
+		_set_emitter(_ripples, 0.0)
 		_lens_layer.visible = false
 		return
 	var c := cam.global_position
@@ -144,22 +153,26 @@ func update_weather(cam: Camera3D, rain_amount: float, hail_amount: float, wind:
 		_apply_velocity(_drop_process, horiz, FALL_SPEED, 3.0)
 		_apply_velocity(_hail_process, horiz * 0.6, HAIL_SPEED, 6.0)
 	var lead := _cam_velocity * 0.5
-	_drops.global_position = c + Vector3(0.0, SPAWN_HEIGHT * 0.5, 0.0) + lead - horiz * (SPAWN_HEIGHT / FALL_SPEED) * 0.5
-	_hail.global_position = c + Vector3(0.0, SPAWN_HEIGHT * 0.5, 0.0) + lead - horiz * 0.6 * (SPAWN_HEIGHT / HAIL_SPEED) * 0.5
-	_splashes.global_position = Vector3(c.x, GameConst.GROUND_Y + 0.02, c.z) + Vector3(lead.x, 0.0, lead.z) * 0.6
+	# the camera looks forward: shift the boxes ahead so few particles are wasted behind it
+	var fwd := -cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3.ZERO
+	_drops.global_position = c + Vector3(0.0, SPAWN_HEIGHT * 0.5, 0.0) + fwd * RAIN_AHEAD + lead - horiz * (SPAWN_HEIGHT / FALL_SPEED) * 0.5
+	_hail.global_position = c + Vector3(0.0, SPAWN_HEIGHT * 0.5, 0.0) + fwd * RAIN_AHEAD * 0.8 + lead - horiz * 0.6 * (SPAWN_HEIGHT / HAIL_SPEED) * 0.5
+	_ripples.global_position = Vector3(c.x, GameConst.GROUND_Y + RIPPLE_HEIGHT, c.z) + fwd * RIPPLE_AHEAD + Vector3(lead.x, 0.0, lead.z) * 0.6
 
 	_set_emitter(_drops, intensity)
 	_set_emitter(_hail, hail)
 	var near_ground := c.y - GameConst.GROUND_Y < SPLASH_MAX_CAMERA_HEIGHT
-	_set_emitter(_splashes, intensity if near_ground else 0.0)
+	_set_emitter(_ripples, intensity if near_ground else 0.0)
 
 	var b := clampf(brightness, 0.05, 2.0)
-	_streak_mat.set_shader_parameter(&"brightness", b)
+	_streak_mat.set_shader_parameter(&"brightness", b * STREAK_BRIGHTNESS)
 	_streak_mat.set_shader_parameter(&"opacity", STREAK_OPACITY * shelter_fade)
 	_hail_mat.set_shader_parameter(&"brightness", b * 1.2)
 	_hail_mat.set_shader_parameter(&"opacity", HAIL_OPACITY * shelter_fade)
-	_splash_mat.set_shader_parameter(&"brightness", b)
-	_splash_mat.set_shader_parameter(&"opacity", SPLASH_OPACITY * shelter_fade)
+	_ripple_mat.set_shader_parameter(&"brightness", b)
+	_ripple_mat.set_shader_parameter(&"opacity", RIPPLE_OPACITY * shelter_fade)
 
 	var lens := smoothstep(0.45, 0.95, intensity) if _lens_allowed else 0.0
 	_lens_layer.visible = lens > 0.02

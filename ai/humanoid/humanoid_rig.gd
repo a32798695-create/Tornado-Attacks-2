@@ -102,6 +102,9 @@ var _last_pos: Vector3 = Vector3.ZERO
 var _vel_est: Vector3 = Vector3.ZERO
 
 
+## Humanoid rigs currently in the tree (the shared HumanoidBody cache is dropped at 0).
+static var _live_rigs: int = 0
+
 func _ready() -> void:
 	_ensure_nodes()
 	if body == null:
@@ -110,12 +113,21 @@ func _ready() -> void:
 	set_physics_process(_mode == RagdollMode.ACTIVE or _mode == RagdollMode.FROZEN)
 
 
+func _enter_tree() -> void:
+	_live_rigs += 1
+
+
 func _exit_tree() -> void:
 	_teardown_physics()
 	RagdollPool.forget(self)
 	if _mode != RagdollMode.NONE:
 		_mode = RagdollMode.NONE
 		_reset_fallback()
+	_live_rigs -= 1
+	if _live_rigs <= 0:
+		# last humanoid left the tree (scene change / quit): drop the shared mesh cache
+		_live_rigs = 0
+		HumanoidBody.clear_cache()
 
 
 # =====================================================================================

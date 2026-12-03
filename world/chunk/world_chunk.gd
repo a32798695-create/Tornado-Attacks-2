@@ -36,6 +36,8 @@ func setup(p: ChunkPlan, consumed: Dictionary, vehicle_container: Node3D, menu_m
 	_menu = menu_mode
 	name = "Chunk_%d_%d" % [coord.x, coord.y]
 	position = p.origin
+	# everything in a chunk is static: no physics interpolation (children inherit)
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 
 
 ## Runs build steps until `deadline_usec` (always at least one step). Returns true when complete.

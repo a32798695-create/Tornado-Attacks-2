@@ -108,6 +108,7 @@ var _hurt_sound_cd := 0.0
 var _dot_accum := 0.0
 var _regen_accum := 0.0
 var _last_prot_emitted := -1.0
+var _last_basement_emitted := false
 var _stat_timer := 0.0
 var _last_stat_pos := Vector3.ZERO
 var _interact_timer := 0.0
@@ -406,8 +407,11 @@ func _sample_environment() -> void:
 	else:
 		_protection = _world_protection
 		effective_wind = raw * (1.0 - _world_protection)
-	if absf(_protection - _last_prot_emitted) > 0.1 or (_protection <= 0.001) != (_last_prot_emitted <= 0.001):
+	var basement := is_in_basement()
+	if absf(_protection - _last_prot_emitted) >= 0.05 or (_protection <= 0.001) != (_last_prot_emitted <= 0.001) \
+			or basement != _last_basement_emitted:
 		_last_prot_emitted = _protection
+		_last_basement_emitted = basement
 		Events.player_shelter_changed.emit(_protection)
 
 

@@ -386,9 +386,10 @@ func _physics_process(delta: float) -> void:
 				_step = 14
 		14:
 			if _t - _step_t > 0.5:
+				var hud := _last_interaction
 				car_d.interact(player)
-				_check("parked_enter", _d_was_asleep and player.is_in_vehicle() and player.current_vehicle == car_d and not car_d.is_alarm_active(),
-					"parked hatchback slept=%s, HUD text before='%s', in_vehicle=%s alarm=%s" % [_d_was_asleep, _last_interaction if player.is_in_vehicle() else "", player.is_in_vehicle(), car_d.is_alarm_active()])
+				_check("parked_enter", _d_was_asleep and hud == "Сесть в машину" and player.is_in_vehicle() and player.current_vehicle == car_d and not car_d.is_alarm_active(),
+					"parked hatchback slept=%s, HUD text '%s', in_vehicle=%s alarm=%s" % [_d_was_asleep, hud, player.is_in_vehicle(), car_d.is_alarm_active()])
 				_step_t = _t
 				_step = 15
 		15:

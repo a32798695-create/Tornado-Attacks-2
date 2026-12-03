@@ -66,6 +66,7 @@ var _overtake_time: float = 0.0
 var _blocked_time: float = 0.0
 var _blocked_by_vehicle: bool = false
 var _block_static: bool = false
+var _oncoming: bool = false
 var _tick: float = 0.0
 var _interval: float = TICK_NEAR
 var _lod_timer: float = 0.0
@@ -559,6 +560,7 @@ func _route_speed() -> float:
 func _follow_limit(pos: Vector3, fwd: Vector3, v: float, target: Vector3) -> float:
 	_blocked_by_vehicle = false
 	_block_static = false
+	_oncoming = false
 	var space := vehicle.get_world_3d().direct_space_state
 	var to_t := Vector3(target.x - pos.x, 0.0, target.z - pos.z)
 	var dir := fwd
@@ -576,11 +578,13 @@ func _follow_limit(pos: Vector3, fwd: Vector3, v: float, target: Vector3) -> flo
 	var col := hit["collider"] as Node
 	var u := 0.0
 	if col is RigidBody3D:
-		u = maxf((col as RigidBody3D).linear_velocity.dot(dir), 0.0)
+		u = (col as RigidBody3D).linear_velocity.dot(dir)
 	elif col is CharacterBody3D:
-		u = maxf((col as CharacterBody3D).velocity.dot(dir), 0.0)
+		u = (col as CharacterBody3D).velocity.dot(dir)
+	_oncoming = u < -2.0
+	u = maxf(u, 0.0)
 	if col != null and col.is_in_group(GameConst.GROUP_VEHICLE):
-		_blocked_by_vehicle = u < 3.0 and d < 16.0
+		_blocked_by_vehicle = u < 3.0 and d < 16.0 and not _oncoming
 	elif col != null and (col.is_in_group(GameConst.GROUP_NPC) or col.is_in_group(GameConst.GROUP_PLAYER)):
 		pass
 	else:
@@ -595,24 +599,25 @@ func _side_clear(side: float) -> bool:
 	var he := _half_extents()
 	var left := -LaneGraph.right_of(fwd)
 	var from := vehicle.global_position + fwd * (he.z + 0.2) + left * side * he.x + Vector3.UP * 0.25
-	var dir := (fwd + left * side * 0.35).normalized()
+	var dir := (fwd + left * side * 0.3).normalized()
 	_ray.from = from
-	_ray.to = from + dir * 16.0
+	_ray.to = from + dir * (18.0 + 2.5 * maxf(vehicle.linear_velocity.length(), 0.0))
 	return space.intersect_ray(_ray).is_empty()
 
 
 func _maneuvers(dt: float) -> void:
 	if _overtake_time > 0.0:
 		_overtake_time -= dt
-		if _overtake_time <= 0.0:
+		if _overtake_time <= 0.0 or (_oncoming and _lat_target > 0.0):
+			_overtake_time = 0.0
 			_lat_target = 0.0
 		return
-	if not _has_route or _seg_index != 0 or _remaining < 20.0:
+	if not _has_route or _seg_index != 0 or _remaining < 30.0:
 		_blocked_time = _blocked_time + dt if _blocked_by_vehicle else 0.0
 		return
 	if _blocked_by_vehicle:
 		_blocked_time += dt
-		if panicking or _blocked_time > 5.0:
+		if _blocked_time > (1.0 if panicking else 5.0):
 			if _side_clear(1.0):
 				_lat_target = LaneGraph.lane_offset(_lane) + GameConst.LANE_WIDTH * 0.5
 				_overtake_time = _rng.randf_range(3.5, 5.5)

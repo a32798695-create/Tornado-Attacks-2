@@ -58,6 +58,12 @@ var _radius_chunks := 5
 var _enabled := true
 
 
+func _init() -> void:
+	# static instances never need interpolation (an interpolated MultiMesh whose instance_count drops
+	# to 0 right after a buffer change makes the renderer upload to a freed buffer)
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+
+
 func _ready() -> void:
 	name = "FarSkyline"
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

@@ -81,6 +81,7 @@ static func get_for_seed(seed_in: int) -> HumanoidBody:
 static func clear_cache() -> void:
 	_cache.clear()
 	_cache_order.clear()
+	_phone_mesh = null
 
 
 func get_bone_mass(bone: int) -> float:

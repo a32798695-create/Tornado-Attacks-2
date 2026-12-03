@@ -47,7 +47,8 @@ const KEY_BINDINGS := {
 const PAD_BUTTONS := {
 	&"jump": JOY_BUTTON_A, &"interact": JOY_BUTTON_X, &"toggle_camera": JOY_BUTTON_Y,
 	&"sprint": JOY_BUTTON_LEFT_STICK, &"pause": JOY_BUTTON_START, &"horn": JOY_BUTTON_RIGHT_STICK,
-	&"handbrake": JOY_BUTTON_B,
+	# B is shared like Space on the keyboard: crouch is read on foot, handbrake only in a vehicle.
+	&"handbrake": JOY_BUTTON_B, &"crouch": JOY_BUTTON_B,
 }
 
 

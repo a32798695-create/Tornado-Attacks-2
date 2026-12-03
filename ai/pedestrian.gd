@@ -48,6 +48,8 @@ static var perf_max_usec: int = 0
 static var _scream_window_ms: int = 0
 static var _scream_count: int = 0
 static var _bench_reservations := {}
+## Knock-downs by cause (&"wind", &"debris", &"vehicle") — for stats / tests.
+static var knock_reasons := {}
 
 # ---- personality (0..1 unless noted)
 var bravery: float = 0.5
@@ -69,6 +71,7 @@ var _rng := RandomNumberGenerator.new()
 var _built := false
 var _shape: CollisionShape3D
 var _ray := PhysicsRayQueryParameters3D.new()
+var _car_query := PhysicsShapeQueryParameters3D.new()
 var _duration: float = 0.0
 var _phase: int = 0
 var _target: Vector3 = Vector3.ZERO
@@ -244,7 +247,7 @@ func apply_debris_hit(impulse: float, position: Vector3, hit_velocity: Vector3) 
 		return
 	_damage(impulse * DEBRIS_DAMAGE_PER_IMPULSE)
 	if impulse > 120.0 or state == State.DEAD:
-		_knockdown(hit_velocity.normalized() * minf(impulse, 900.0), position)
+		_knockdown(hit_velocity.normalized() * minf(impulse, 900.0), position, &"debris")
 	_scream(&"npc_scream", true)
 
 
@@ -275,7 +278,7 @@ func exit_vehicle(spot: Vector3) -> void:
 func release_reservations() -> void:
 	_release_shelter()
 	_release_bench()
-	if is_instance_valid(_vehicle) and _vehicle.get_meta(&"ai_reserved_by", null) == self:
+	if is_instance_valid(_vehicle) and _vehicle.has_meta(&"ai_reserved_by") and _vehicle.get_meta(&"ai_reserved_by") == self:
 		_vehicle.remove_meta(&"ai_reserved_by")
 	if state != State.IN_VEHICLE:
 		_vehicle = null
@@ -309,6 +312,10 @@ func _ensure_built() -> void:
 	rig.ragdoll_recycled.connect(_on_ragdoll_recycled)
 	_ray.collision_mask = RAY_MASK
 	_ray.exclude = [get_rid()]
+	var sphere := SphereShape3D.new()
+	sphere.radius = 3.6
+	_car_query.shape = sphere
+	_car_query.collision_mask = GameConst.LAYER_VEHICLE
 	set_physics_process(false)
 
 
@@ -379,7 +386,10 @@ func _move(delta: float) -> void:
 	velocity.x = hv.x
 	velocity.z = hv.z
 	var grounded := true
-	if _lod == 0:
+	if _lod == 0 and want == Vector3.ZERO and hv.length_squared() < 0.0025 and is_on_floor():
+		# standing still on the floor (talk / phone / shelter / alert): no sweep needed
+		velocity = Vector3.ZERO
+	elif _lod == 0:
 		if is_on_floor():
 			velocity.y = -0.5
 		else:
@@ -439,6 +449,8 @@ func _ai_tick(dt: float) -> void:
 		return
 	_sample_wind()
 	if _check_knockdown():
+		return
+	if _lod == 0 and _check_vehicle_hit():
 		return
 	match state:
 		State.WANDER:
@@ -503,7 +515,7 @@ func _enter(s: int) -> void:
 			rig.set_pose(&"walk")
 		State.ALERT:
 			rig.set_pose(&"look_up")
-			_duration = _rng.randf_range(1.5, 3.0) + bravery * 1.5
+			_duration = _rng.randf_range(1.5, 3.5) + (1.0 - bravery) * 3.0
 			_scream(&"npc_shout", false)
 		State.FILM:
 			rig.set_pose(&"phone")
@@ -561,16 +573,23 @@ func _pick_wander_target() -> void:
 	_has_target = true
 
 
+## Calm activities between walks (no fall-through: a failed choice just keeps walking).
 func _roll_activity() -> void:
 	var r := _rng.randf()
-	if r < 0.25 * sociability + 0.05 and _try_start_talk():
+	var p_talk := 0.05 + 0.2 * sociability
+	if r < p_talk:
+		_try_start_talk()
 		return
-	if r < 0.45 and _try_sit():
+	r -= p_talk
+	if r < 0.2:
+		_try_sit()
 		return
-	if r < 0.6:
+	r -= 0.2
+	if r < 0.1:
 		_enter(State.PHONE)
 		return
-	if r < 0.72:
+	r -= 0.1
+	if r < 0.08:
 		_try_enter_building()
 
 
@@ -752,7 +771,7 @@ func _tick_film() -> void:
 		_face_dir = _flat_dir(tp)
 		rig.set_look_target(tp + Vector3(0.0, 80.0, 0.0), 0.6)
 		too_close = float(_threat["dist"]) < float(_threat["core"]) + 130.0
-	if too_close or float(_threat.get("threat", 0.0)) > panic_threshold or _eff_wind > GameConst.STAGGER_WIND_SPEED * 0.85 or state_time > _duration:
+	if too_close or float(_threat.get("threat", 0.0)) > panic_threshold or _eff_wind > GameConst.KNOCKDOWN_WIND_SPEED * knock_factor * 0.8 or state_time > _duration:
 		_decide_panic()
 
 
@@ -904,7 +923,7 @@ func _try_seek_vehicle() -> bool:
 			continue
 		if v.has_method(&"is_drivable") and not bool(v.call(&"is_drivable")):
 			continue
-		var holder: Variant = v.get_meta(&"ai_reserved_by", null)
+		var holder: Variant = v.get_meta(&"ai_reserved_by") if v.has_meta(&"ai_reserved_by") else null
 		if holder != null and is_instance_valid(holder) and holder != self:
 			continue
 		best = v
@@ -1024,9 +1043,48 @@ func _check_knockdown() -> bool:
 	return true
 
 
-func _knockdown(impulse: Vector3, at: Vector3) -> void:
+## Car about to hit us (moving vehicle whose box sweeps over our position within ~0.15 s):
+## knocked down + damage ∝ closing speed² (a parked or slow car only blocks).
+func _check_vehicle_hit() -> bool:
+	if not is_inside_tree() or state == State.SIT or state == State.SHELTERED:
+		return false
+	var space := get_world_3d().direct_space_state
+	var me := global_position + Vector3.UP * 0.9
+	_car_query.transform = Transform3D(Basis.IDENTITY, me)
+	for h in space.intersect_shape(_car_query, 3):
+		var car := h["collider"] as RigidBody3D
+		if car == null:
+			continue
+		var cv := car.linear_velocity
+		var speed := cv.length()
+		if speed < 3.5:
+			continue
+		var vdir := cv / speed
+		var rel := me - car.global_position
+		var along := rel.dot(vdir)
+		var side := (rel - vdir * along).length()
+		var he := Vector3(0.95, 0.75, 2.35)
+		var dim: Variant = car.get("dimensions")
+		if dim is Vector3:
+			he = (dim as Vector3) * 0.5
+		var aligned := absf(vdir.dot(car.global_basis.z.normalized())) > 0.7
+		var front := he.z if aligned else he.x
+		var half_w := he.x if aligned else he.z
+		var closing := speed - maxf(velocity.dot(vdir), 0.0)
+		if along <= 0.0 or side > half_w + 0.4 or along > front + 0.35 + closing * 0.15 or closing < 3.5:
+			continue
+		_damage((closing - 3.0) * (closing - 3.0) * 0.9)
+		var push := cv * 0.8 + Vector3.UP * (1.0 + closing * 0.12)
+		_knockdown(push * rig.body.mass, me, &"vehicle")
+		_scream(&"npc_scream", true)
+		return true
+	return false
+
+
+func _knockdown(impulse: Vector3, at: Vector3, reason: StringName = &"wind") -> void:
 	if state == State.IN_VEHICLE or state == State.INSIDE:
 		return
+	knock_reasons[reason] = int(knock_reasons.get(reason, 0)) + 1
 	_release_shelter()
 	_release_bench()
 	if is_instance_valid(_partner):
@@ -1048,11 +1106,11 @@ func _tick_ragdoll(dt: float) -> void:
 	var p := rig.get_ragdoll_position()
 	var w := Wind.get_wind(p) * (1.0 - WorldIndex.get_protection_at(p))
 	var eff := Vector2(w.x, w.z).length()
-	if eff < GameConst.KNOCKDOWN_WIND_SPEED * knock_factor * 0.6 and rig.is_ragdoll_settled():
+	if eff < GameConst.KNOCKDOWN_WIND_SPEED * knock_factor * 0.85 and rig.is_ragdoll_settled():
 		_calm_time += dt
 	else:
 		_calm_time = 0.0
-	if _calm_time > 2.5 and health > 0.0:
+	if _calm_time > 2.0 and health > 0.0:
 		_get_up()
 
 

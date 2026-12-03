@@ -105,6 +105,7 @@ func rebuild_proxies() -> void:
 			if mm.use_colors:
 				mm.set_instance_color(i, cs[i])
 		var mmi := MultiMeshInstance3D.new()
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mmi.name = "Proxy_%s" % key.replace(":", "_")
 		mmi.multimesh = mm
 		mmi.visibility_range_end = PROXY_RANGE

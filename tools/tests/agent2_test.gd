@@ -218,7 +218,30 @@ func _check_contracts() -> void:
 	_log("buildings in tree=%d interiors built (<=80 m)=%d with basement=%d ShelterZones registered=%d (basement %d)" % [
 		total, interiors, basements, shelters.size(), basement_shelters])
 	_district_sweep()
+	await _promoter_check(spawn)
 	_moving = true
+
+
+## Live check with Agent 4's PropPromoter (loaded at runtime): storm-force ambient wind must turn
+## dormant PropField props into physics bodies through query_radius() + detach().
+func _promoter_check(spawn: Vector3) -> void:
+	if not ResourceLoader.exists("res://destruction/prop_promoter.gd") or not ResourceLoader.exists("res://tornado/tornado.gd"):
+		_log("PropPromoter not present - skipped")
+		return
+	var promoter: RefCounted = (load("res://destruction/prop_promoter.gd") as GDScript).new()
+	var no_tornadoes := Array([], TYPE_OBJECT, &"Node3D", load("res://tornado/tornado.gd"))
+	var before := 0
+	for f in WorldIndex.get_prop_fields_in_radius(spawn, 120.0):
+		before += (f as PropField).get_active_count()
+	Wind.set_ambient(Vector3(1.0, 0.0, 0.3), 42.0, 8.0, 0.0)
+	for k in 40:
+		promoter.call(&"tick", 0.1, no_tornadoes, spawn)
+		await get_tree().process_frame
+	var after := 0
+	for f in WorldIndex.get_prop_fields_in_radius(spawn, 120.0):
+		after += (f as PropField).get_active_count()
+	Wind.set_ambient(Vector3(0.8, 0.0, -0.6), 2.5, 1.0, 0.0)
+	_log("PropPromoter with 42 m/s ambient wind: stats=%s dormant props within 120 m %d -> %d" % [promoter.get(&"stats"), before, after])
 
 
 ## Plans one chunk of every district on the main thread (catches errors in every code path) and

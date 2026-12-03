@@ -285,7 +285,7 @@ static func _material(id: StringName) -> Material:
 			g.albedo_color = Color(0.05, 0.12, 0.14)
 			g.emission_enabled = true
 			g.emission = Color(0.35, 0.85, 1.0)
-			g.emission_energy_multiplier = 1.4
+			g.emission_energy_multiplier = 0.7
 			m = g
 		_:
 			var i := StandardMaterial3D.new()

@@ -21,10 +21,23 @@ func _ready() -> void:
 	Events.npc_scream.connect(func(_p: Vector3) -> void: _ev["screams"] += 1)
 	Events.vehicle_horn.connect(func(_p: Vector3, _d: float) -> void: _ev["horns"] += 1)
 	Events.vehicle_abandoned.connect(func(_v: Node3D) -> void: _ev["abandoned"] += 1)
-	Events.vehicle_wrecked.connect(func(_v: Node3D) -> void: _ev["wrecked"] += 1)
+	Events.vehicle_wrecked.connect(_on_wrecked)
 	Events.sirens_started.connect(func() -> void: print("RUN_LOG event sirens_started t=%.1f" % _t))
 	var game := (load("res://game/game.tscn") as PackedScene).instantiate()
 	add_child(game)
+
+
+func _on_wrecked(v: Node3D) -> void:
+	_ev["wrecked"] += 1
+	var mode: StringName = &"none"
+	for c in v.get_children():
+		if c is AIDriver:
+			mode = (c as AIDriver).get_mode_name()
+	var src := Wind.get_nearest_source(v.global_position)
+	var body := v as RigidBody3D
+	print("RUN_LOG event wrecked t=%.1f driver=%s speed=%.1f wind=%.1f tornado_dist=%.0f" % [_t, mode,
+		body.linear_velocity.length() if body != null else 0.0, Wind.get_wind(v.global_position).length(),
+		src.global_position.distance_to(v.global_position) if src != null else -1.0])
 
 
 func _physics_process(delta: float) -> void:
@@ -78,6 +91,16 @@ func _report() -> void:
 	var drv_avg := float(AIDriver.perf_usec_total) / float(maxi(AIDriver.perf_ticks, 1))
 	var src := Wind.get_nearest_source(focus)
 	var tdist := src.global_position.distance_to(focus) if src != null else -1.0
+	var sectors := [0, 0, 0]
+	if cam != null:
+		var cf := -cam.global_basis.z
+		for p in Pedestrian.all:
+			if is_instance_valid(p) and p.visible and p.global_position.distance_to(focus) < 60.0:
+				var to := (p.global_position - cam.global_position).normalized()
+				sectors[0 if cf.dot(to) > 0.6 else (1 if cf.dot(to) > -0.3 else 2)] += 1
+		print("RUN_LOG   cam=(%.0f,%.1f,%.0f) fwd=(%.2f,%.2f,%.2f) peds_front/side/back=%s wind_focus=%.1f knock=%s" % [
+			cam.global_position.x, cam.global_position.y, cam.global_position.z, cf.x, cf.y, cf.z, sectors,
+			Wind.get_wind(focus + Vector3.UP).length(), Pedestrian.knock_reasons])
 	print("RUN_LOG t=%.0f phase=%d preset=%d focus=(%.0f,%.0f) peds=%d near60=%d in_view=%d min_y=%.1f | cars=%d moving=%d in_view=%d modes=%s | tornado_dist=%.0f" % [
 		_t, Disaster.phase, Settings.preset, focus.x, focus.z, Pedestrian.all.size(), near, in_view,
 		min_y if min_y < INF else 0.0, cars, moving, cars_view, modes, tdist])

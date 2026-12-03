@@ -45,6 +45,10 @@ func _parse_debug_args() -> void:
 			debug_args[kv[0]] = kv[1]
 		elif a.begins_with("--"):
 			debug_args[a.substr(2)] = "1"
+
+
+## Side effects of the debug args; deferred so every autoload has finished `_ready` first.
+func _apply_debug_args() -> void:
 	if debug_args.has("preset"):
 		Settings.set_preset(int(debug_args["preset"]), false)
 	if debug_args.has("time-scale"):
@@ -56,7 +60,9 @@ func _ready() -> void:
 	# Android back / iOS gestures are handled per screen (menu closes overlays, game pauses).
 	get_tree().quit_on_go_back = false
 	reset_stats()
-	_parse_debug_args.call_deferred()
+	# Parsed right away so scenes can read `debug_args` in their own `_ready`.
+	_parse_debug_args()
+	_apply_debug_args.call_deferred()
 	Events.game_session_started.connect(func() -> void:
 		if debug_args.has("phase"):
 			Disaster.force_phase.call_deferred(int(debug_args["phase"])))

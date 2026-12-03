@@ -66,6 +66,7 @@ func _ready() -> void:
 	_dust = _make_layer("DustCloud", _tube_lo, VORTEX_SHADER, 2)
 	_dust_outer = _make_layer("DustSkirt", _tube_lo, VORTEX_SHADER, 3)
 	_debris = MultiMeshInstance3D.new()
+	_debris.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_debris.name = "DebrisChunks"
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D

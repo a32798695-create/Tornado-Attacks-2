@@ -221,6 +221,7 @@ func _create_group_nodes(g: Group) -> void:
 	if mesh == null:
 		mesh = Assets.get_mesh(g.id, g.variant)
 	var mmi := MultiMeshInstance3D.new()
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	mmi.name = "MM_%s_%d" % [g.id, g.variant]
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -231,6 +232,7 @@ func _create_group_nodes(g: Group) -> void:
 	var lod := WorldAssets.prop_lod(g.id, 1)
 	if lod != null and WorldAssets.TREE_IDS.has(g.id):
 		var lmi := MultiMeshInstance3D.new()
+		lmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		lmi.name = "MMLod_%s_%d" % [g.id, g.variant]
 		var lmm := MultiMesh.new()
 		lmm.transform_format = MultiMesh.TRANSFORM_3D

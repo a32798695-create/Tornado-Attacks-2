@@ -100,6 +100,7 @@ func _ready() -> void:
 	_threaded = DisplayServer.get_name() != "headless"
 	_chunk_root = Node3D.new()
 	_chunk_root.name = "Chunks"
+	_chunk_root.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_chunk_root)
 	_vehicles = Node3D.new()
 	_vehicles.name = "Vehicles"

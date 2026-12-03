@@ -191,9 +191,57 @@ func _check_contracts() -> void:
 		_log("PropField detach %s: first=%s second_empty=%s count60 %d -> %d bounds=%s" % [
 			h["id"], d1.keys(), d2.is_empty(), props.size(), WorldIndex.get_props_in_radius(spawn, 60.0).size(), f.get_bounds_world().size.round()])
 	var poles := WorldIndex.get_props_in_radius(spawn, 300.0, &"power_pole")
-	if not poles.is_empty():
-		var p: Dictionary = poles[0]
-		(p["field"] as PropField).detach(int(p["index"]))
-		await get_tree().process_frame
-		_log("power poles within 300 m: %d, sparks after snapping one: %d" % [poles.size(), _sparks])
+	var spans := 0
+	for c: Vector2i in WorldIndex.loaded_chunks:
+		var ch := WorldIndex.get_chunk(c) as WorldChunk
+		if ch != null and ch.power_lines != null:
+			spans += ch.power_lines.get_span_count()
+	_log("power poles within 300 m: %d, wire spans loaded: %d" % [poles.size(), spans])
+	# ---- interiors / basements / shelters registered around the spawn
+	var interiors := 0
+	var basements := 0
+	var total := 0
+	for n in get_tree().get_nodes_in_group(&"building"):
+		var b := n as Building
+		if b == null:
+			continue
+		total += 1
+		if b.is_interior_built():
+			interiors += 1
+		if b.get_node_or_null(^"Basement") != null:
+			basements += 1
+	var shelters := WorldIndex.get_shelters_in_radius(spawn, 2000.0)
+	var basement_shelters := 0
+	for s in shelters:
+		if s.is_basement:
+			basement_shelters += 1
+	_log("buildings in tree=%d interiors built (<=80 m)=%d with basement=%d ShelterZones registered=%d (basement %d)" % [
+		total, interiors, basements, shelters.size(), basement_shelters])
+	_district_sweep()
 	_moving = true
+
+
+## Plans one chunk of every district on the main thread (catches errors in every code path) and
+## runs BuildingPlanner over the whole map.
+func _district_sweep() -> void:
+	var found := {}
+	var t0 := Time.get_ticks_usec()
+	var nb := 0
+	for x in GameConst.WORLD_CHUNKS:
+		for z in GameConst.WORLD_CHUNKS:
+			var c := Vector2i(x, z)
+			var d := CityLayout.get_district(c)
+			if not found.has(d) and not WorldIndex.loaded_chunks.has(c):
+				found[d] = c
+			nb += (BuildingPlanner.plan(c)["buildings"] as Array).size()
+	_log("BuildingPlanner over all %d chunks: %d buildings in %.0f ms" % [
+		GameConst.WORLD_CHUNKS * GameConst.WORLD_CHUNKS, nb, (Time.get_ticks_usec() - t0) / 1000.0])
+	for d: int in found:
+		var c: Vector2i = found[d]
+		var p := ChunkPlanner.plan_chunk(c, false)
+		var ids := {}
+		for id in p.prop_ids:
+			ids[id] = true
+		_log("district %d %s chunk %s: buildings=%d props=%d (%d kinds) cars=%d colliders=%d wire spans=%d plan=%.1fms assets=%.1fms" % [
+			d, GameConst.DISTRICT_NAMES[d], c, p.buildings.size(), p.get_prop_count(), ids.size(), p.vehicles.size(),
+			p.colliders.size(), p.power_spans.size(), p.plan_usec / 1000.0, p.assets_usec / 1000.0])

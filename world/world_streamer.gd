@@ -76,6 +76,8 @@ var _warm := Warm.NONE
 var _warm_ids: Array[StringName] = []
 var _warm_i := 0
 var _max_jobs := 3
+## False in headless runs: chunk planning creates meshes, and the dummy renderer is not thread-safe.
+var _threaded := true
 var _prop_density := 1.0
 var _foliage_density := 1.0
 var _view_distance := 650.0
@@ -91,6 +93,7 @@ func _ready() -> void:
 	if not menu_mode:
 		WorldIndex.clear_session_state()
 	_max_jobs = clampi(OS.get_processor_count() - 1, 1, 3)
+	_threaded = DisplayServer.get_name() != "headless"
 	_chunk_root = Node3D.new()
 	_chunk_root.name = "Chunks"
 	add_child(_chunk_root)
@@ -362,9 +365,10 @@ func _poll_jobs() -> void:
 		return
 	for c: Vector2i in _jobs.keys():
 		var job: ChunkJob = _jobs[c]
-		if not WorkerThreadPool.is_task_completed(job.task_id):
-			continue
-		WorkerThreadPool.wait_for_task_completion(job.task_id)
+		if job.task_id >= 0:
+			if not WorkerThreadPool.is_task_completed(job.task_id):
+				continue
+			WorkerThreadPool.wait_for_task_completion(job.task_id)
 		_jobs.erase(c)
 		if job.plan == null or not _wanted.has(c) or _chunks.has(c):
 			continue
@@ -391,8 +395,15 @@ func _dispatch_jobs() -> void:
 		if _jobs.size() >= _max_jobs or _building.size() + _jobs.size() >= MAX_PENDING_BUILDS + _max_jobs:
 			break
 		var job := ChunkJob.new(c, menu_mode)
-		job.task_id = WorkerThreadPool.add_task(job.execute, false, "ChunkJob")
-		_jobs[c] = job
+		if _threaded:
+			job.task_id = WorkerThreadPool.add_task(job.execute, false, "ChunkJob")
+			_jobs[c] = job
+		else:
+			# headless (dummy renderer): its RID owners are not thread-safe → plan on the main
+			# thread, one chunk per frame.
+			job.execute()
+			_jobs[c] = job
+			break
 
 
 func _build(deadline: int) -> void:

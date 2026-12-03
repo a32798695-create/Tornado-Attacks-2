@@ -250,11 +250,12 @@ static func _downtown(c: Vector2i, rect: Rect2, rng: RandomNumberGenerator, b: A
 
 static func _commercial(c: Vector2i, rect: Rect2, rng: RandomNumberGenerator, b: Array, z: Array) -> void:
 	var axis_x := rng.randf() < 0.5
-	var sides: Array[StringName] = [&"south", &"north"] if axis_x else [&"west", &"east"]
+	var sides: Array[StringName] = []
+	sides.assign([&"south", &"north"] if axis_x else [&"west", &"east"])
 	var road := _road_sides(c)
 	if not road.has(sides[0]) and not road.has(sides[1]):
 		axis_x = not axis_x
-		sides = [&"south", &"north"] if axis_x else [&"west", &"east"]
+		sides.assign([&"south", &"north"] if axis_x else [&"west", &"east"])
 	var total := frame_depth(rect, sides[0])
 	var park_depth := clampf(total * 0.22, 20.0, 27.0)
 	var shop_depth := rng.randf_range(14.0, 18.0)

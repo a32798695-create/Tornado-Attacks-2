@@ -2,7 +2,8 @@ class_name PowerLines
 extends MeshInstance3D
 ## Sagging wires between power poles of one chunk. Poles live in the chunk's PropField
 ## (id `power_pole`), so Agent 4 can snap them; when a pole is detached the spans touching it
-## drop (mesh rebuilt) and Events.power_line_sparked is emitted at the pole.
+## drop (mesh rebuilt). Events.power_line_sparked is emitted by Agent 4's PropPromoter (live snaps
+## only — the catch-up damage swath detaches silently).
 
 const SEGMENTS := 10
 const WIRE_OFFSETS: Array[Vector2] = [Vector2(-0.95, 9.45), Vector2(0.0, 9.85), Vector2(0.95, 9.45)]
@@ -39,10 +40,6 @@ func _on_prop_detached(index: int, id: StringName) -> void:
 				_broken[i] = true
 				hit = true
 	if hit:
-		for i in _spans.size():
-			if int(_spans[i]["a"]) == index:
-				Events.power_line_sparked.emit((_spans[i]["p0"] as Vector3) + _origin + Vector3(0.0, 9.5, 0.0))
-				break
 		_rebuild()
 
 

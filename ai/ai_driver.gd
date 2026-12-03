@@ -34,7 +34,8 @@ const PANIC_SPEED_FACTOR := 1.3
 const MAX_PANIC_SPEED := 34.0
 const ABANDON_MAX_SPEED := 4.0
 
-static var all: Array[AIDriver] = []
+## (untyped on purpose: a static Array[AIDriver] keeps the script alive at exit → leak)
+static var all: Array = []
 static var perf_usec_total: int = 0
 static var perf_ticks: int = 0
 static var perf_max_usec: int = 0
@@ -129,6 +130,9 @@ func setup_traffic(car: Node3D, seed_in: int, initial_speed: float = 0.0) -> boo
 	_route_from_position()
 	if initial_speed > 0.0:
 		vehicle.linear_velocity = _forward() * initial_speed
+		# re-baseline the Vehicle's impact detector, or the spawn speed reads as a crash
+		if vehicle.has_method(&"wake_up"):
+			vehicle.call(&"wake_up")
 	return true
 
 

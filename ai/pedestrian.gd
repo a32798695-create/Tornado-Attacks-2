@@ -38,10 +38,12 @@ const VEHICLE_SEARCH := 40.0
 const RAY_MASK := GameConst.MASK_STATIC | GameConst.LAYER_PROP | GameConst.LAYER_VEHICLE | GameConst.LAYER_DEBRIS
 const SCREAMS_PER_SECOND := 6
 const DEBRIS_DAMAGE_PER_IMPULSE := 0.06
+const KNOCK_DELAY := 0.35
 const IMPACT_DAMAGE_PER_DV := 9.0
 
 ## All active pedestrians (partner search / separation / stats).
-static var all: Array[Pedestrian] = []
+## (untyped on purpose: a static Array[Pedestrian] keeps the script alive at exit → leak)
+static var all: Array = []
 static var perf_usec_total: int = 0
 static var perf_ticks: int = 0
 static var perf_max_usec: int = 0
@@ -110,6 +112,7 @@ var _calm_time: float = 0.0
 var _resume_state: int = State.FLEE
 var _died: bool = false
 var _activated: bool = false
+var _over_wind_time: float = 0.0
 
 
 func _ready() -> void:
@@ -420,8 +423,9 @@ func _try_step_up(dir: Vector3) -> void:
 func _separation() -> Vector3:
 	var push := Vector3.ZERO
 	var p := global_position
-	for o in all:
-		if o == self or o.state == State.INSIDE or o.state == State.IN_VEHICLE:
+	for item in all:
+		var o := item as Pedestrian
+		if o == null or o == self or o.state == State.INSIDE or o.state == State.IN_VEHICLE:
 			continue
 		var d := Vector3(p.x - o.global_position.x, 0.0, p.z - o.global_position.z)
 		var l2 := d.length_squared()
@@ -448,10 +452,11 @@ func _ai_tick(dt: float) -> void:
 		_tick_ragdoll(dt)
 		return
 	_sample_wind()
-	if _check_knockdown():
+	if _check_knockdown(dt):
 		return
-	if _lod == 0 and _check_vehicle_hit():
+	if _check_vehicle_hit():
 		return
+	_brace_against_wind()
 	match state:
 		State.WANDER:
 			_tick_wander(dt)
@@ -594,8 +599,9 @@ func _roll_activity() -> void:
 
 
 func _try_start_talk() -> bool:
-	for o in all:
-		if o == self or o.state != State.WANDER or o._partner != null or o._lod != 0:
+	for item in all:
+		var o := item as Pedestrian
+		if o == null or o == self or o.state != State.WANDER or o._partner != null or o._lod != 0:
 			continue
 		if o.global_position.distance_squared_to(global_position) < 49.0:
 			_partner = o
@@ -1029,18 +1035,39 @@ func _sample_wind() -> void:
 	_eff_wind = _wind_vec.length()
 
 
-func _check_knockdown() -> bool:
+## Same rule as the player: knocked over when the wind stays above the threshold for a moment
+## (KNOCK_DELAY) or a gust exceeds it by 30 %. Braced poses resist more.
+func _check_knockdown(dt: float) -> bool:
 	var resist := GameConst.KNOCKDOWN_WIND_SPEED * knock_factor
 	var pose := rig.get_pose()
-	if pose == &"cower" or pose == &"crouch" or pose == &"sit":
+	if pose == &"cower" or pose == &"sit":
 		resist *= 1.3
+	elif pose == &"crouch":
+		resist *= 1.15
 	if _eff_wind <= resist:
+		_over_wind_time = maxf(_over_wind_time - dt * 2.0, 0.0)
 		return false
+	_over_wind_time += dt
+	if _over_wind_time < KNOCK_DELAY and _eff_wind < resist * 1.3:
+		return false
+	_over_wind_time = 0.0
 	var strength := clampf((_eff_wind - resist) * 0.25 + 2.5, 2.5, 10.0)
 	var dir := _wind_vec / maxf(_eff_wind, 0.001)
 	_knockdown((dir * strength + Vector3.UP * 1.2) * rig.body.mass, global_position + Vector3.UP * 1.3)
 	_scream(&"npc_scream", true)
 	return true
+
+
+## Running through a strong wind: crouched, braced run (lower profile, resists more).
+func _brace_against_wind() -> void:
+	if state != State.FLEE and state != State.SEEK_SHELTER and state != State.SEEK_VEHICLE:
+		return
+	var pose := rig.get_pose()
+	if _eff_wind > GameConst.STAGGER_WIND_SPEED * 1.25:
+		if pose != &"crouch":
+			rig.set_pose(&"crouch")
+	elif pose == &"crouch" and _eff_wind < GameConst.STAGGER_WIND_SPEED * 1.05:
+		rig.set_pose(&"run")
 
 
 ## Car about to hit us (moving vehicle whose box sweeps over our position within ~0.15 s):
@@ -1071,7 +1098,8 @@ func _check_vehicle_hit() -> bool:
 		var front := he.z if aligned else he.x
 		var half_w := he.x if aligned else he.z
 		var closing := speed - maxf(velocity.dot(vdir), 0.0)
-		if along <= 0.0 or side > half_w + 0.4 or along > front + 0.35 + closing * 0.15 or closing < 3.5:
+		var reach := front + 0.35 + closing * (_ai_interval + 0.08)
+		if along <= 0.0 or side > half_w + 0.4 or along > reach or closing < 3.5:
 			continue
 		_damage((closing - 3.0) * (closing - 3.0) * 0.9)
 		var push := cv * 0.8 + Vector3.UP * (1.0 + closing * 0.12)

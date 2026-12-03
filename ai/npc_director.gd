@@ -278,6 +278,9 @@ func _try_spawn(focus: Vector3, cam: Camera3D, rmin: float, rmax: float, check_v
 			continue
 		if not _spacing_ok(pos):
 			continue
+		# nobody steps out into a storm that would throw them over
+		if Wind.get_wind(pos + Vector3.UP).length() > GameConst.STAGGER_WIND_SPEED * 1.2:
+			continue
 		var panic := Disaster.phase >= GameConst.DisasterPhase.TORNADO_FORMING
 		spawn_pedestrian(pos, -1, panic)
 		return true

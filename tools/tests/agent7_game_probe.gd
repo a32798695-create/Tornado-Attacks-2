@@ -35,6 +35,17 @@ func _on_wrecked(v: Node3D) -> void:
 			mode = (c as AIDriver).get_mode_name()
 	var src := Wind.get_nearest_source(v.global_position)
 	var body := v as RigidBody3D
+	var near_ped := INF
+	for item in Pedestrian.all:
+		var p := item as Pedestrian
+		if p != null and p.visible:
+			near_ped = minf(near_ped, p.global_position.distance_to(v.global_position))
+	var near_car := INF
+	for n in get_tree().get_nodes_in_group(GameConst.GROUP_VEHICLE):
+		var o := n as Node3D
+		if o != null and o != v:
+			near_car = minf(near_car, o.global_position.distance_to(v.global_position))
+	print("RUN_LOG   wreck context: nearest ped=%.1f m, nearest vehicle=%.1f m" % [near_ped, near_car])
 	print("RUN_LOG event wrecked t=%.1f driver=%s speed=%.1f wind=%.1f tornado_dist=%.0f" % [_t, mode,
 		body.linear_velocity.length() if body != null else 0.0, Wind.get_wind(v.global_position).length(),
 		src.global_position.distance_to(v.global_position) if src != null else -1.0])
@@ -60,8 +71,9 @@ func _report() -> void:
 	var in_view := 0
 	var min_y := INF
 	var states := {}
-	for p in Pedestrian.all:
-		if not is_instance_valid(p):
+	for item in Pedestrian.all:
+		var p := item as Pedestrian
+		if p == null:
 			continue
 		var n := p.get_state_name()
 		states[n] = int(states.get(n, 0)) + 1
@@ -75,8 +87,9 @@ func _report() -> void:
 	var moving := 0
 	var cars_view := 0
 	var modes := {}
-	for drv in AIDriver.all:
-		if not is_instance_valid(drv) or not is_instance_valid(drv.vehicle):
+	for item in AIDriver.all:
+		var drv := item as AIDriver
+		if drv == null or not is_instance_valid(drv.vehicle):
 			continue
 		cars += 1
 		var m := drv.get_mode_name()
@@ -94,8 +107,9 @@ func _report() -> void:
 	var sectors := [0, 0, 0]
 	if cam != null:
 		var cf := -cam.global_basis.z
-		for p in Pedestrian.all:
-			if is_instance_valid(p) and p.visible and p.global_position.distance_to(focus) < 60.0:
+		for item in Pedestrian.all:
+			var p := item as Pedestrian
+			if p != null and p.visible and p.global_position.distance_to(focus) < 60.0:
 				var to := (p.global_position - cam.global_position).normalized()
 				sectors[0 if cf.dot(to) > 0.6 else (1 if cf.dot(to) > -0.3 else 2)] += 1
 		print("RUN_LOG   cam=(%.0f,%.1f,%.0f) fwd=(%.2f,%.2f,%.2f) peds_front/side/back=%s wind_focus=%.1f knock=%s" % [

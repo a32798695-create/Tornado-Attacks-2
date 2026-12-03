@@ -33,6 +33,11 @@ static func set_seed(new_seed: int) -> void:
 	_noise = null
 
 
+## Drops the cached district noise (called by GameState at shutdown so it does not leak).
+static func release_cache() -> void:
+	_noise = null
+
+
 # ---------------------------------------------------------------------------
 # Coordinates
 # ---------------------------------------------------------------------------

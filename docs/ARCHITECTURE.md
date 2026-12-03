@@ -284,6 +284,20 @@ emergency_alert, birds_loop, city_ambience_loop`.
 * `.tscn` пишутся вручную в `format=3` минимальными (корень + скрипт), дочерние узлы строятся кодом —
   меньше хрупкости.
 * API Godot 4.7 сверять с `/opt/godot-docs/doc/classes/<Class>.xml` (дамп реального движка).
+* Статичные `MultiMeshInstance3D` создаются с `physics_interpolation_mode = OFF`. Интерполяция в
+  проекте включена глобально. Интерполируемый MultiMesh держит три CPU-копии буфера, а при
+  `instance_count = 0` Godot 4.7 обновляет несуществующий GPU-буфер («Buffer argument is not a
+  valid buffer»).
+* Типизированный массив нельзя инициализировать тернарником из литералов: результат —
+  нетипизированный `Array`, и это ошибка во время выполнения. Используйте `.assign()`.
+* Packed-массивы копируются при чтении из словаря: `(d[k] as PackedInt32Array).append(x)` меняет
+  копию. Изменённый массив нужно записать обратно.
+* Только-редакторные API (например, `RenderingServer.global_shader_parameter_get`) во время игры
+  запрещены. Состояние погоды читается с узла группы `weather_system` (`rain_amount`, `hail_amount`).
+* Меши на потоках `WorkerThreadPool` безопасны в Vulkan (RD), но не в headless-рендерере-заглушке.
+  В headless задачи генерации выполняются синхронно.
+* Статические кэши с объектами освобождаются при выходе через `static func release_cache()`
+  (список в `GameState.STATIC_CACHE_SCRIPTS`) или в `_exit_tree` своего директора.
 
 ## 9. Проверка
 
@@ -295,4 +309,7 @@ tools/screenshot.sh res://ui/main_menu/main_menu.tscn /abs/out.png 120 mobile 12
 tools/screenshot.sh res://game/game.tscn /abs/out.png 300 forward_plus 1280x720 -- --phase=3
 ```
 `screenshot.sh` рендерит настоящим Vulkan (lavapipe) под Xvfb. Отладочные аргументы после `--`:
-`--screenshot=`, `--frames=`, `--phase=N`, `--time-scale=X`, `--preset=N` (см. `GameState`).
+`--screenshot=`, `--frames=`, `--phase=N`, `--time-scale=X`, `--preset=N`, `--touch`,
+`--menu=settings` (см. `GameState`), `--benchmark` (прогон пресетов, `optimization/benchmark.gd`).
+Бюджеты и профилирование на устройствах — [`optimization/MOBILE_PERFORMANCE.md`](../optimization/MOBILE_PERFORMANCE.md).
+Дополнения к контрактам от модулей — `docs/requests/*.md`.

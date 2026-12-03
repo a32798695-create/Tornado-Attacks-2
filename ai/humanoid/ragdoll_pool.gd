@@ -16,8 +16,9 @@ const FROZEN_FACTOR := 3
 const AIRBORNE_SPEED := 3.0
 const AIRBORNE_PROTECT_DIST := 35.0
 
-static var _active: Array[HumanoidRig] = []
-static var _frozen: Array[HumanoidRig] = []
+# untyped on purpose: a static Array[HumanoidRig] would keep the scripts alive at exit (leak)
+static var _active: Array = []
+static var _frozen: Array = []
 static var denied_count: int = 0
 static var evicted_count: int = 0
 static var recycled_count: int = 0
@@ -119,8 +120,9 @@ static func _pick_victim(requester: HumanoidRig) -> HumanoidRig:
 	var req_prio := requester.ragdoll_priority if requester != null else 1 << 20
 	var best: HumanoidRig = null
 	var best_score := -INF
-	for r in _active:
-		if r == requester or r.ragdoll_priority > req_prio:
+	for item in _active:
+		var r := item as HumanoidRig
+		if r == null or r == requester or r.ragdoll_priority > req_prio:
 			continue
 		var d := r.get_ragdoll_position().distance_to(focus)
 		var lower := r.ragdoll_priority < req_prio

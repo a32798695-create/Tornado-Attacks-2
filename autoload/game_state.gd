@@ -89,13 +89,18 @@ func _process(delta: float) -> void:
 		get_tree().quit()
 
 
+## Scripts whose static caches hold objects; each exposes `static func release_cache()`.
+const STATIC_CACHE_SCRIPTS: Array[String] = ["res://ui/common/ui_theme.gd", "res://core/city_layout.gd"]
+
+
 func _exit_tree() -> void:
-	# Static UI caches (theme, system fonts) would otherwise outlive the ObjectDB at shutdown.
-	# Loaded at runtime on purpose: a compile-time reference from this autoload would keep the
-	# UITheme script itself alive past cleanup.
-	var ui_theme := load("res://ui/common/ui_theme.gd") as GDScript
-	if ui_theme != null:
-		ui_theme.call(&"release_cache")
+	# Static caches (UI theme and system fonts, the district noise) would otherwise outlive the
+	# ObjectDB at shutdown. Loaded at runtime on purpose: a compile-time reference from this
+	# autoload would keep those scripts alive past cleanup.
+	for path in STATIC_CACHE_SCRIPTS:
+		var script := load(path) as GDScript
+		if script != null:
+			script.call(&"release_cache")
 
 
 func reset_stats() -> void:

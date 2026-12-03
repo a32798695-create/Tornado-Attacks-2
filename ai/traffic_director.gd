@@ -12,7 +12,8 @@ const MAINTENANCE_INTERVAL := 0.5
 const FALL_LIMIT_Y := -25.0
 const INITIAL_SPAWNS_PER_TICK := 3
 const INITIAL_MAX_TICKS := 20
-const LOCAL_INTERVAL := 4.0
+const LOCAL_INTERVAL := 3.0
+const SPAWN_CLEAR_MASK := GameConst.LAYER_BUILDING | GameConst.LAYER_PROP | GameConst.LAYER_VEHICLE | GameConst.LAYER_PLAYER | GameConst.LAYER_NPC | GameConst.LAYER_DEBRIS
 const TYPES: Array[StringName] = [&"sedan", &"hatchback", &"suv", &"pickup", &"van", &"bus", &"police"]
 const TYPE_WEIGHTS: Array[float] = [34.0, 20.0, 20.0, 10.0, 8.0, 3.0, 3.0]
 const PAINT: Array[Color] = [
@@ -30,8 +31,8 @@ const PAINT: Array[Color] = [
 @export var initial_radius_max: float = 150.0
 ## Cars wanted on the roads around the focus: when fewer drive within `local_radius`, one is
 ## spawned 70–120 m up the nearest road (out of view), heading toward the focus.
-@export var local_min: int = 2
-@export var local_radius: float = 90.0
+@export var local_min: int = 3
+@export var local_radius: float = 100.0
 @export var spawn_radius_max: float = 260.0
 @export var despawn_radius: float = 320.0
 @export var avoid_view: bool = true
@@ -74,6 +75,9 @@ func spawn_car(pos: Vector3, dir: Vector3, speed: float = 0.0, type: StringName 
 	if d == Vector3.ZERO:
 		d = Vector3.BACK
 	var xf := Transform3D(Basis.looking_at(-d, Vector3.UP), Vector3(pos.x, pos.y + 0.55, pos.z))
+	if not _spot_clear(xf):
+		car.free()
+		return null
 	car.transform = global_transform.affine_inverse() * xf
 	add_child(car)
 	car.reset_physics_interpolation()
@@ -258,6 +262,17 @@ func _spawn_upstream(focus: Vector3, cam: Camera3D) -> bool:
 		if spawn_car(Vector3(spot.x, gy, spot.z), dir, speed) != null:
 			return true
 	return false
+
+
+## Nothing solid (cars, props, debris, people, walls) inside a sedan-sized box at `xf`.
+func _spot_clear(xf: Transform3D) -> bool:
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.2, 1.4, 5.2)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = box
+	q.transform = Transform3D(xf.basis, xf.origin + Vector3.UP * 0.35)
+	q.collision_mask = SPAWN_CLEAR_MASK
+	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
 
 
 func _spacing_ok(pos: Vector3) -> bool:

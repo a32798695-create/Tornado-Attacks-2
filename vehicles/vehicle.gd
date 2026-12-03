@@ -215,8 +215,6 @@ func enter(new_driver: Node3D) -> bool:
 	_player_driven = new_driver.is_in_group(GameConst.GROUP_PLAYER)
 	if _player_driven:
 		_dressing.ensure_cockpit()
-		# the generic seat boxes fill the driver's view; the cockpit has its own seats
-		_interior_mi.visible = false
 	_play_3d(&"car_door", global_position, -4.0)
 	_update_auto()
 	return true
@@ -229,6 +227,7 @@ func exit() -> Vector3:
 	var spot := _find_exit_point()
 	driver = null
 	_player_driven = false
+	_dressing.hide_cockpit()
 	set_controls(0.0, 0.0, 0.0, false)
 	_engine_on = false
 	_free_player(_engine_player)
@@ -441,7 +440,7 @@ func _build() -> void:
 	_build_wheels()
 	_dressing = VehicleDressing.new()
 	add_child(_dressing)
-	_dressing.build(vehicle_type, _parts)
+	_dressing.build(vehicle_type, _parts, _body_mi)
 
 
 func _build_wheels() -> void:
@@ -575,6 +574,8 @@ func _update_timers(delta: float) -> void:
 	elif _lights_on or blink:
 		tail = VehicleDressing.Tail.RUNNING
 	_dressing.set_state(_lights_on or blink, tail)
+	if vehicle_type == &"police":
+		_dressing.set_siren(has_driver() and (Disaster.sirens_active or Disaster.is_storm()))
 
 
 func _snap_to_ground() -> void:
@@ -824,6 +825,8 @@ func _update_visuals(delta: float) -> void:
 		_wheel_meshes[i].transform = Transform3D(Basis(Vector3.UP, steer) * Basis(Vector3.RIGHT, _spin[i]), Vector3(hp.x, y, hp.z))
 	var wipers := has_driver() and not _wrecked and _rain > 0.05
 	_dressing.animate(delta, _steer_angle, wipers, _player_driven)
+	if _player_driven:
+		_dressing.update_gauges(delta, get_speed_kmh(), rpm, float(_spec["redline"]), float(_spec["top_kmh"]), _engine_on and not _wrecked)
 
 
 # =====================================================================================

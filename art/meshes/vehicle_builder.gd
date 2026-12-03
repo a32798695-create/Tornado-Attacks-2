@@ -14,6 +14,9 @@ const DIMENSIONS := {
 	&"pickup": Vector3(2.0, 1.85, 5.4), &"van": Vector3(2.0, 2.3, 5.2), &"bus": Vector3(2.55, 3.2, 11.5),
 	&"police": Vector3(1.85, 1.5, 4.9),
 }
+## Steering column / wheel axis, pointing from the hub toward the driver's chest (the wheel plane
+## leans 22° back from vertical; VehicleDressing mounts the rim with the same angle).
+const STEERING_AXIS := Vector3(0.0, 0.381, -0.925)
 const MASS := {&"sedan": 1400.0, &"hatchback": 1150.0, &"suv": 2000.0, &"pickup": 2300.0, &"van": 2400.0, &"bus": 11000.0, &"police": 1600.0}
 ## Side profiles (heights above the ground, z along the car): hood = nose → cowl top line,
 ## deck = tub end → tail top line, belt = window sill, cowl = windshield base, rf / rr = roof
@@ -108,6 +111,8 @@ func build(mats: Dictionary) -> Dictionary:
 	var pivots: Array = [Vector3(0.09, shield + 0.03, piv_z), Vector3(-hw * 0.62, shield + 0.03, piv_z)]
 	if type == &"bus":
 		pivots = [Vector3(0.1, shield + 0.04, hl + 0.02), Vector3(-1.05, shield + 0.04, hl + 0.02)]
+	# centre of the instrument hood's rear face (see _interior), where the cockpit gauges go
+	var cluster := Vector3(driver_head.x, _y(float(pr["belt"])) + 0.11, _dash_z() - 0.16)
 	return {
 		"body": body_b.commit(mats), "glass": glass_b.commit(mats), "wheel": wheel_b.commit(mats),
 		"interior": inner_b.commit(mats), "wiper": wiper_b.commit(mats),
@@ -117,7 +122,8 @@ func build(mats: Dictionary) -> Dictionary:
 		"taillight_positions": [Vector3(tail_x, tail_y, -hl), Vector3(-tail_x, tail_y, -hl)],
 		"wiper_pivots": pivots,
 		"driver_head": driver_head,
-		"steering_wheel_pos": driver_head + Vector3(0.0, -0.36, 0.42),
+		"steering_wheel_pos": _steering_hub(),
+		"cluster_face": cluster,
 		"exit_left": Vector3(hw + 0.9, GROUND + 0.1, driver_head.z),
 		"collision": coll,
 		"collision_transform": Transform3D(Basis(), Vector3(0.0, GROUND + wr * 0.6 + coll.size.y * 0.5, 0.0)),
@@ -131,6 +137,16 @@ func build(mats: Dictionary) -> Dictionary:
 # ------------------------------------------------------------------------------ profile helpers
 static func _y(h: float) -> float:
 	return GROUND + h
+
+
+## Z of the dashboard's reference line (its rear face is 0.13 m behind it, the hood's 0.16 m).
+func _dash_z() -> float:
+	return float(pr["cowl"]) - (0.35 if type == &"bus" else 0.3)
+
+
+## Steering wheel hub: low enough in cars that the rim top passes just under the gauges.
+func _steering_hub() -> Vector3:
+	return driver_head + (Vector3(0.0, -0.36, 0.42) if type == &"bus" else Vector3(0.0, -0.4, 0.42))
 
 
 static func _interp(ctrl: Array, z: float) -> float:
@@ -534,14 +550,18 @@ func _interior() -> void:
 	var slab := 0.32 if type == &"bus" else (0.1 if type == &"van" else 0.075)
 	var hy := roof - slab - 0.006
 	b.quad(Vector3(-iw, hy, float(pr["rr"])), Vector3(iw, hy, float(pr["rr"])), Vector3(iw, hy, float(pr["rf"])), Vector3(-iw, hy, float(pr["rf"])))
-	# dashboard, instrument hood, steering column, console
-	var dash_z := cowl - (0.3 if type != &"bus" else 0.35)
+	# dashboard (matte: no sky glare in first person), instrument hood carrying the gauges
+	# (cluster_face), steering column up to the wheel hub, console
+	var dash_z := _dash_z()
+	c(&"vc_rough", Color(0.045, 0.045, 0.05))
+	soft_box(Vector3(0.0, belt - 0.08, dash_z + 0.06), Vector3(iw * 2.0, 0.3, 0.38), 0.06)
 	c(&"vc_plastic", Color(0.06, 0.06, 0.065))
-	soft_box(Vector3(0.0, belt - 0.08, dash_z), Vector3(iw * 2.0, 0.3, 0.5), 0.06)
-	soft_box(Vector3(driver_head.x, belt + 0.09, dash_z - 0.17), Vector3(0.42, 0.08, 0.2), 0.03)
-	b.cylinder(Vector3(driver_head.x, belt - 0.05, dash_z - 0.2), driver_head + Vector3(0.0, -0.38, 0.38), 0.03, 0.025, 8, true, true)
+	soft_box(Vector3(driver_head.x, belt + 0.11, dash_z - 0.06), Vector3(0.42, 0.1, 0.2), 0.03)
+	var hub := _steering_hub()
+	var column_start := Vector3(driver_head.x, belt - 0.05, dash_z - 0.1) if type == &"bus" else hub + STEERING_AXIS * -0.2
+	b.cylinder(column_start, hub, 0.03, 0.025, 8, true, true)
 	if type != &"bus":
-		bx(Vector3(0.0, floor_y + 0.15, cowl - 0.85), Vector3(0.22, 0.3, 0.7))
+		bx(Vector3(0.0, floor_y + 0.15, cowl - 0.81), Vector3(0.22, 0.3, 0.78))
 	# seats
 	var sy := driver_head.y - 0.72
 	var seat_z := driver_head.z - 0.1

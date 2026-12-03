@@ -274,7 +274,8 @@ func get_vehicle_types() -> Array[StringName]:
 ##   wheel_positions [FL, FR, RL, RR], wheel_radius, headlight_positions, taillight_positions,
 ##   wiper_pivots, driver_head (first-person camera), exit_left (local), collision (Shape3D),
 ##   collision_transform, mass, dimensions. Front = +Z, origin = centre of mass (≈ 0.55 m above ground).
-## Agent 3 additions: steering_wheel_pos (rim centre), light_surfaces (material keys of the lamp
+## Agent 3 additions: steering_wheel_pos (rim centre), cluster_face (centre of the instrument hood's
+##   rear face, where VehicleDressing mounts the gauges), light_surfaces (material keys of the lamp
 ##   surfaces: v_head / v_tail / v_bar, driven by the instance uniforms lights_on / brake_on /
 ##   siren_on), wrecked (bool). Paint is vertex colour on a shared clear-coat material, so each
 ##   colour is its own mesh (cached per type + colour).

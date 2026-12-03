@@ -13,6 +13,8 @@ const MIN_SPACING := 1.6
 const FALL_LIMIT_Y := -25.0
 const INITIAL_SPAWNS_PER_TICK := 6
 const INITIAL_MAX_TICKS := 40
+const SEED_INTERVAL := 1.5
+const VIEW_RANGE := 70.0
 
 ## ≥ 0 overrides Settings.q(&"npc_count").
 @export var count_override: int = -1
@@ -27,6 +29,12 @@ const INITIAL_MAX_TICKS := 40
 ## Dead bodies kept in the world before the oldest is recycled.
 @export var max_corpses: int = 10
 @export var spawns_per_tick: int = 2
+## Outdoor pedestrians wanted in the camera view (calm phase); < 0 = auto (max(2, count / 6)).
+## Missing ones step out of building doors in view.
+@export var min_in_view: int = -1
+## Hidden pedestrians (inside, sheltered, in cars) do not count toward the target, up to
+## target × this factor in total.
+@export var hidden_extra_factor: float = 1.0
 ## Seed base for pedestrian looks / personalities (0 = random per run).
 @export var seed_base: int = 0
 
@@ -42,6 +50,8 @@ var _seed_counter: int = 0
 var _death_order: Array[Pedestrian] = []
 var _initial_done: bool = false
 var _initial_ticks: int = 0
+var _seed_timer: float = 0.0
+var _outdoor_in_view: int = 0
 
 
 func _ready() -> void:
@@ -142,7 +152,8 @@ func _physics_process(delta: float) -> void:
 func _maintain() -> void:
 	var focus := _focus_pos()
 	var cam := _camera()
-	var alive := 0
+	var outdoor := 0
+	_outdoor_in_view = 0
 	for i in range(_active.size() - 1, -1, -1):
 		var p := _active[i]
 		if not is_instance_valid(p):
@@ -151,20 +162,19 @@ func _maintain() -> void:
 		if p.global_position.y < FALL_LIMIT_Y and p.can_despawn():
 			recycle(p)
 			continue
-		if not p.is_dead():
-			alive += 1
-		if not p.can_despawn():
-			continue
 		var pp := p.global_position
 		var d := Vector2(pp.x - focus.x, pp.z - focus.z).length()
-		if d > despawn_radius and not (avoid_view and p.visible and d < despawn_radius * 1.4 and _in_view(cam, pp)):
-			if not p.is_dead():
-				alive -= 1
+		if p.can_despawn() and d > despawn_radius and not (avoid_view and p.visible and d < despawn_radius * 1.4 and _in_view(cam, pp)):
 			recycle(p)
+			continue
+		if _is_outdoor(p):
+			outdoor += 1
+			if d < VIEW_RANGE and _in_view(cam, pp + Vector3.UP):
+				_outdoor_in_view += 1
 	_trim_corpses(focus, cam)
-	if alive >= target_count:
+	var cap := target_count + int(ceilf(float(target_count) * hidden_extra_factor))
+	if outdoor >= target_count:
 		_initial_done = true
-		return
 	# the world streams in after the directors exist: wait for ground under the focus
 	if is_inf(_ground_y(focus)):
 		return
@@ -172,16 +182,86 @@ func _maintain() -> void:
 		# first fill: populate the whole neighbourhood at once (hidden by the loading overlay)
 		var made := 0
 		for k in INITIAL_SPAWNS_PER_TICK * 2:
-			if made >= mini(INITIAL_SPAWNS_PER_TICK, target_count - alive):
+			if made >= mini(INITIAL_SPAWNS_PER_TICK, target_count - outdoor):
 				break
 			if _try_spawn(focus, cam, initial_radius_min, initial_radius_max, false):
 				made += 1
+		outdoor += made
 		_initial_ticks += 1
-		if _initial_ticks >= INITIAL_MAX_TICKS:
+		if _initial_ticks >= INITIAL_MAX_TICKS or outdoor >= target_count:
 			_initial_done = true
 		return
-	for k in mini(spawns_per_tick, target_count - alive):
+	_seed_timer -= MAINTENANCE_INTERVAL
+	if _seed_timer <= 0.0 and Disaster.phase == GameConst.DisasterPhase.CALM and cam != null:
+		_seed_timer = SEED_INTERVAL
+		var want := min_in_view if min_in_view >= 0 else maxi(2, target_count / 6)
+		if _outdoor_in_view < want and _make_room(cap, focus, cam):
+			_spawn_at_door_in_view(focus, cam)
+	if outdoor >= target_count:
+		return
+	for k in mini(spawns_per_tick, target_count - outdoor):
+		if not _make_room(cap, focus, cam):
+			return
 		_try_spawn(focus, cam, spawn_radius_min, spawn_radius_max, avoid_view)
+
+
+func _is_outdoor(p: Pedestrian) -> bool:
+	if p.is_dead():
+		return false
+	var st := p.state
+	return st != Pedestrian.State.INSIDE and st != Pedestrian.State.SHELTERED and st != Pedestrian.State.IN_VEHICLE
+
+
+## Keeps the total under `cap` by recycling a hidden or far, unseen pedestrian. False if impossible.
+func _make_room(cap: int, focus: Vector3, cam: Camera3D) -> bool:
+	if _active.size() < cap:
+		return true
+	var best: Pedestrian = null
+	var best_score := -INF
+	for p in _active:
+		if not is_instance_valid(p) or not p.can_despawn():
+			continue
+		var d := p.global_position.distance_to(focus)
+		var seen := p.visible and d < VIEW_RANGE * 1.5 and _in_view(cam, p.global_position + Vector3.UP)
+		if seen:
+			continue
+		var score := d
+		if p.state == Pedestrian.State.INSIDE:
+			score += 1000.0
+		elif p.state == Pedestrian.State.SHELTERED or p.is_dead():
+			score += 500.0
+		if score > best_score:
+			best_score = score
+			best = p
+	if best == null:
+		return false
+	recycle(best)
+	return true
+
+
+## Calm-phase view seeding: someone steps out of a building door the camera sees (12–70 m away).
+func _spawn_at_door_in_view(focus: Vector3, cam: Camera3D) -> bool:
+	var doors: Array[Vector3] = []
+	for sz in WorldIndex.get_shelters_in_radius(focus, VIEW_RANGE):
+		if sz.is_basement:
+			continue
+		var e := sz.entry_point
+		var d := Vector2(e.x - focus.x, e.z - focus.z).length()
+		if d > 12.0 and d < VIEW_RANGE and _in_view(cam, e + Vector3.UP):
+			doors.append(e)
+	if doors.is_empty():
+		return false
+	for attempt in 3:
+		var pos: Vector3 = doors[_rng.randi() % doors.size()]
+		var gy := _ground_y(pos)
+		if is_inf(gy):
+			continue
+		pos.y = gy + 0.02
+		if not _spacing_ok(pos):
+			continue
+		spawn_pedestrian(pos, -1, false)
+		return true
+	return false
 
 
 func _try_spawn(focus: Vector3, cam: Camera3D, rmin: float, rmax: float, check_view: bool) -> bool:

@@ -108,6 +108,7 @@ func get_stats() -> Dictionary:
 	return {
 		"cars": _cars.size(), "target": target_count, "panicking": panicking,
 		"spawned": spawned_total, "despawned": despawned_total, "abandoned": AIDriver.abandoned_total,
+		"uturns": AIDriver.uturns_total, "overtakes": AIDriver.overtakes_total,
 		"ai_avg_us": float(AIDriver.perf_usec_total) / float(maxi(AIDriver.perf_ticks, 1)),
 		"ai_max_us": AIDriver.perf_max_usec,
 	}

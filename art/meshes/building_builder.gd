@@ -497,7 +497,7 @@ func _facade_trim(side: int, ln: float, y_bot: float, y_top: float, ti: int) -> 
 		_use(wb, &"vc_paint", trim)
 		if side % 2 == 0:
 			for sx: float in [-1.0, 1.0]:
-				b.box_mm(Vector3(sx * half - (0.14 if sx > 0.0 else -0.0), base_y - 0.05, -0.0), Vector3(sx * half + (0.0 if sx > 0.0 else 0.14), y_top, 0.035))
+				b.box_mm(Vector3(sx * half - (0.14 if sx > 0.0 else 0.0), base_y - 0.05, 0.0), Vector3(sx * half + (0.0 if sx > 0.0 else 0.14), y_top, 0.035))
 				b.box_mm(Vector3(sx * half - (0.0 if sx > 0.0 else 0.035), base_y - 0.05, -0.14), Vector3(sx * half + (0.035 if sx > 0.0 else 0.0), y_top, 0.0))
 		b.box_mm(Vector3(-half, y_top - 0.28, 0.0), Vector3(half, y_top, 0.03))
 		if floors > 1 and style != &"barn":
@@ -535,7 +535,7 @@ func _shopfront(ln: float) -> void:
 		var xa := -aw * 0.5 + aw * float(k) / float(n)
 		var xb := -aw * 0.5 + aw * float(k + 1) / float(n)
 		_use(wb, &"vc_fabric", stripe_a if k % 2 == 0 else stripe_b)
-		b.quad(Vector3(xa, top + 0.15, 0.02), Vector3(xb, top + 0.15, 0.02), Vector3(xb, top + 0.6, -0.0) + Vector3(0, 0, 0.0), Vector3(xa, top + 0.6, 0.0))
+		b.quad(Vector3(xa, top + 0.15, 0.02), Vector3(xb, top + 0.15, 0.02), Vector3(xb, top + 0.6, 0.0), Vector3(xa, top + 0.6, 0.0))
 		b.quad(Vector3(xa, top - 0.25, 1.4), Vector3(xb, top - 0.25, 1.4), Vector3(xb, top + 0.15, 0.02), Vector3(xa, top + 0.15, 0.02))
 		b.quad(Vector3(xb, top - 0.25, 1.4), Vector3(xa, top - 0.25, 1.4), Vector3(xa, top + 0.15, 0.02), Vector3(xb, top + 0.15, 0.02))
 		b.quad(Vector3(xa, top - 0.5, 1.4), Vector3(xb, top - 0.5, 1.4), Vector3(xb, top - 0.25, 1.4), Vector3(xa, top - 0.25, 1.4))
@@ -808,8 +808,14 @@ func _flat_roof_at(h: Vector2, y: float, parapet: float) -> void:
 			var zz := -iz + (iz * 2.0) * (float(k) + 0.5) / 3.0
 			b.box_mm(Vector3(-ix, y + 0.01, zz - 0.04), Vector3(ix, y + 0.03, zz + 0.04))
 	(out["roof_colliders"] as Array).append(_bc(Vector3(0.0, y - 0.12, 0.0), Vector3(ix * 2.0, 0.25, iz * 2.0)))
-	if parapet <= 0.0:
-		return
+	if parapet > 0.0 and lod == 0:
+		# membrane up-stand along the inner face of the parapet
+		_use(rb, &"vc_rough", Color(0.2, 0.2, 0.21))
+		var up := minf(parapet, 0.3)
+		b.box_mm(Vector3(-ix, y, -iz), Vector3(ix, y + up, -iz + 0.03))
+		b.box_mm(Vector3(-ix, y, iz - 0.03), Vector3(ix, y + up, iz))
+		b.box_mm(Vector3(-ix, y, -iz), Vector3(-ix + 0.03, y + up, iz))
+		b.box_mm(Vector3(ix - 0.03, y, -iz), Vector3(ix, y + up, iz))
 
 
 func _rooftop(h: Vector2) -> void:
@@ -873,7 +879,7 @@ func _floors() -> void:
 		for r in rects:
 			if f < floors:
 				_use(fb, top_key, Color(1.0, 1.0, 1.0) if top_key == &"floor_wood" else Color(0.62, 0.61, 0.6), 0.0)
-				b.face_y(r.position.x, r.position.y, r.end.x, r.end.y, y) if false else face_y(r.position.x, r.position.y, r.end.x, r.end.y, y)
+				face_y(r.position.x, r.position.y, r.end.x, r.end.y, y)
 			if f > 0:
 				_use(fb, &"interior_wall", Color(1.0, 1.0, 1.0), 0.0)
 				b.quad(Vector3(r.position.x, y - st, r.position.y), Vector3(r.end.x, y - st, r.position.y), Vector3(r.end.x, y - st, r.end.y), Vector3(r.position.x, y - st, r.end.y))

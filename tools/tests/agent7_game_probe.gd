@@ -150,6 +150,8 @@ func _report() -> void:
 		_t, Disaster.phase, Settings.preset, int(ns.get("target", -1)), int(ts.get("target", -1)),
 		int(ns.get("active", 0)), near, in_view, _peak_in_view, cars, moving, cars_view, _peak_cars_in_view, modes,
 		Wind.get_wind(focus + Vector3.UP).length(), src.global_position.distance_to(focus) if src != null else -1.0])
+	print("RUN_LOG   traffic uturns=%d overtakes=%d abandoned=%d spawned=%d despawned=%d" % [int(ts.get("uturns", 0)),
+		int(ts.get("overtakes", 0)), int(ts.get("abandoned", 0)), int(ts.get("spawned", 0)), int(ts.get("despawned", 0))])
 	print("RUN_LOG   states=%s ragdolls=%d/%d frozen=%d peak=%d denied=%d knock=%s | ped_ai avg=%.0fus max=%dus | drv_ai avg=%.0fus max=%dus | ev=%s" % [
 		ns.get("states", {}), int(rs.get("active", 0)), int(rs.get("budget", 0)), int(rs.get("frozen", 0)),
 		int(rs.get("peak", 0)), int(rs.get("denied", 0)), ns.get("knock", {}), float(ns.get("ai_avg_us", 0.0)),

@@ -40,6 +40,8 @@ static var perf_usec_total: int = 0
 static var perf_ticks: int = 0
 static var perf_max_usec: int = 0
 static var abandoned_total: int = 0
+static var uturns_total: int = 0
+static var overtakes_total: int = 0
 
 var vehicle: VehicleBody3D = null
 var pedestrian: Pedestrian = null
@@ -480,6 +482,7 @@ func _check_uturn(dt: float, pos: Vector3, fwd: Vector3) -> void:
 	_rebuild_path()
 	mode = Mode.UTURN
 	_uturn_time = 0.0
+	uturns_total += 1
 	_honk(0.8)
 
 
@@ -625,6 +628,7 @@ func _maneuvers(dt: float) -> void:
 			if _side_clear(1.0):
 				_lat_target = LaneGraph.lane_offset(_lane) + GameConst.LANE_WIDTH * 0.5
 				_overtake_time = _rng.randf_range(3.5, 5.5)
+				overtakes_total += 1
 				if panicking:
 					_honk(0.5)
 	elif _block_static:

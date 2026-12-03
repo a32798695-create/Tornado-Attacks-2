@@ -27,7 +27,7 @@ enum {
 }
 
 ## Public poses (HumanoidRig.set_pose contract) + internal &"lying".
-const POSES: Array[StringName] = [&"idle", &"walk", &"run", &"sit", &"cower", &"look_up", &"phone", &"drive", &"fall", &"crouch", &"lying"]
+const POSES: Array[StringName] = [&"idle", &"walk", &"run", &"sit", &"cower", &"look_up", &"phone", &"drive", &"fall", &"crouch", &"lying", &"limp"]
 ## Poses in which the gait cycle drives the legs (value = [leg weight, arm swing weight]).
 const GAIT_WEIGHTS := {
 	&"idle": Vector2(1.0, 1.0), &"walk": Vector2(1.0, 1.0), &"run": Vector2(1.0, 1.0),
@@ -87,6 +87,9 @@ static func _build_table() -> void:
 		SPINE_PITCH: -0.25, NECK_PITCH: -0.35, HIP_L_PITCH: 0.6, HIP_R_PITCH: -0.2, KNEE_L: 0.9, KNEE_R: 0.4})
 	_table[&"lying"] = _make({SH_L_ROLL: 0.5, SH_R_ROLL: 0.4, SH_L_PITCH: 0.2, SH_R_PITCH: 0.15, EL_L: 0.3, EL_R: 0.25,
 		HIP_L_ROLL: 0.15, HIP_R_ROLL: 0.1, KNEE_L: 0.2, KNEE_R: 0.1, NECK_PITCH: -0.1})
+	# limp: an unconscious / dead body carried by someone else's physics (player tumble body)
+	_table[&"limp"] = _make({SH_L_ROLL: 0.65, SH_R_ROLL: 0.55, SH_L_PITCH: 0.35, SH_R_PITCH: 0.1, EL_L: 0.45, EL_R: 0.3,
+		HIP_L_ROLL: 0.2, HIP_R_ROLL: 0.12, HIP_L_PITCH: 0.15, KNEE_L: 0.35, KNEE_R: 0.15, NECK_PITCH: 0.25, SPINE_ROLL: 0.1})
 
 
 ## Adds the walk/run cycle. `phase` in radians, `w` overall gait weight, `run` 0..1 walk→run,

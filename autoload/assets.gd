@@ -3,22 +3,52 @@ extends Node
 ## OWNER: Agent 3 (Assets & Shaders). Consumers: everyone.
 ##
 ## The game ships with ZERO imported models: every mesh is generated in code and cached.
-## This file starts as the Lead's REFERENCE implementation of the contract (simple but complete
-## geometry). Agent 3 replaces the internals with high-detail generators WITHOUT changing the API.
+## Generators live in res://art/meshes (all built on MeshBuilder):
+##   PropMeshes → StreetProps / NatureProps / InteriorProps / DebrisProps (every PropCatalog id,
+##   variants + 3 LODs), BuildingBuilder, VehicleBuilder (+ wrecks), HumanoidBuilder.
+## Materials: res://art/materials/material_library.gd (PBR ShaderMaterials with generated
+## textures sized by Settings.q(&"texture_size"), re-configured IN PLACE on Events.quality_changed).
 ##
 ## Conventions (contract):
 ##  * Prop meshes: pivot at bottom centre, +Y up, front faces +Z, size ≈ PropCatalog size.
 ##  * Vehicle meshes: chassis origin at the centre of mass, FRONT FACES +Z (VehicleBody3D convention).
 ##  * Characters: feet at origin, face −Z (Godot forward).
 ##  * Building local space: origin at footprint centre on the ground, street/front door faces +Z.
+##
+## Threading: build_building / build_vehicle / build_vehicle_wreck / build_humanoid / get_mesh /
+## get_mesh_lod / get_collision_* may run on WorkerThreadPool threads (materials are created on the
+## main thread in _ready and only read afterwards; caches are guarded by a Mutex).
+## get_material / get_tinted_material / warmup / instantiate_tornado_visual: main thread.
 
 const TORNADO_VISUAL_SCENE := "res://art/tornado/tornado_visual.tscn"
+const MAX_VEHICLE_CACHE := 96
+## Parked-car palette pre-built at boot: mirrors ChunkContext.CAR_TYPES / CAR_COLORS (world
+## generator) without a script dependency on res://world; a mismatch only costs cache misses.
+const PARKED_TYPES: Array[StringName] = [&"sedan", &"hatchback", &"suv", &"pickup", &"van"]
+const PARKED_COLORS: Array[Color] = [
+	Color.WHITE, Color(0.92, 0.92, 0.92), Color(0.7, 0.71, 0.73), Color(0.08, 0.08, 0.09), Color(0.3, 0.31, 0.33),
+	Color(0.62, 0.08, 0.07), Color(0.12, 0.25, 0.55), Color(0.12, 0.3, 0.18), Color(0.72, 0.66, 0.52),
+	Color(0.4, 0.08, 0.12), Color(0.1, 0.14, 0.3),
+]
+const MAX_HUMANOID_CACHE := 64
 
-var _mesh_cache := {}        # "id:variant" -> Mesh
+## The material library (built in _ready). Read-only for consumers.
+var library: MaterialLibrary
+
+var _mesh_cache := {}        # "id:variant:lod" -> Mesh
 var _shape_cache := {}       # id -> Shape3D
-var _mat_cache := {}         # StringName -> Material
+var _shapes_cache := {}      # id -> Array[Dictionary] (compound)
+var _mat_cache := {}         # unknown ids -> StandardMaterial3D
+var _tint_cache := {}        # "id|rrggbbaa" -> Material
+var _vehicle_cache := {}     # "type:rrggbbaa:wreck" -> Dictionary
+var _vehicle_parts := {}     # type -> {glass, wheel, interior, wiper}: colour-independent, shared
+var _warm_task := -1
+var _quitting := false
+var _human_cache := {}       # seed -> Dictionary
+var _lock := Mutex.new()
 
-## Named material palette (contract ids). Agent 3 swaps these for PBR/shader materials.
+## Named material palette (contract ids). Every id is a ShaderMaterial of the MaterialLibrary;
+## these colours are the base albedo (kept for reference / fallbacks).
 const MATERIAL_COLORS := {
 	&"asphalt": Color(0.12, 0.12, 0.13), &"asphalt_wet": Color(0.07, 0.07, 0.08),
 	&"road_marking": Color(0.95, 0.93, 0.85), &"sidewalk": Color(0.55, 0.54, 0.52),
@@ -47,63 +77,157 @@ const PROP_MATERIAL := {
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_lib()
+	Events.quality_changed.connect(_on_quality_changed)
+	_warm_task = WorkerThreadPool.add_task(_warm_parked_palette, false, "Assets: parked-car palette")
+
+
+func _exit_tree() -> void:
+	_quitting = true
+	if _warm_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_warm_task)
+		_warm_task = -1
+
+
+## Worker thread, started at boot: builds the parked-car palette into the vehicle cache, so the
+## streamer's main-thread proxy builds (WorldAssets.vehicle_proxy) only merge meshes.
+func _warm_parked_palette() -> void:
+	for t: StringName in PARKED_TYPES:
+		for col: Color in PARKED_COLORS:
+			if _quitting:
+				return
+			_vehicle(t, col, false)
+
+
+func _lib() -> MaterialLibrary:
+	if library == null:
+		_lock.lock()
+		if library == null:
+			library = MaterialLibrary.new()
+		_lock.unlock()
+	return library
+
+
+func _mats() -> Dictionary:
+	return _lib().mats
+
+
+func _on_quality_changed(preset: int) -> void:
+	_lib().apply_quality(preset)
 
 
 # =====================================================================================
 # Props
 # =====================================================================================
-func get_variant_count(_id: StringName) -> int:
-	return 1
+## Number of visual variants of a prop id (colour / shape); get_mesh wraps `variant` around it.
+func get_variant_count(id: StringName) -> int:
+	return PropMeshes.variant_count(id)
 
 
 func get_mesh(id: StringName, variant: int = 0) -> Mesh:
-	var key := "%s:%d" % [id, variant]
+	return _prop_mesh(id, variant, 0)
+
+
+## LOD of a prop mesh: 0 = full detail (== get_mesh), 1 = simplified, 2 = very low (one material,
+## trees / bushes keep their wind materials). Switch distances: get_lod_distances(id).
+func get_mesh_lod(id: StringName, lod: int, variant: int = 0) -> Mesh:
+	return _prop_mesh(id, variant, clampi(lod, 0, 2))
+
+
+## Suggested distances (m): x = LOD 1 starts, y = LOD 2 starts, z = cull.
+func get_lod_distances(id: StringName) -> Vector3:
+	return PropMeshes.lod_distances(id)
+
+
+func _prop_mesh(id: StringName, variant: int, lod: int) -> Mesh:
+	var v := posmod(variant, PropMeshes.variant_count(id))
+	var key := "%s:%d:%d" % [id, v, lod]
+	_lock.lock()
+	var hit: Variant = _mesh_cache.get(key)
+	_lock.unlock()
+	if hit != null:
+		return hit
+	var mesh: Mesh = PropMeshes.build(id, v, lod, _mats())
+	_lock.lock()
 	if _mesh_cache.has(key):
-		return _mesh_cache[key]
-	var size := PropCatalog.get_size(id)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	add_box(st, Transform3D(Basis(), Vector3(0, size.y * 0.5, 0)), size)
-	st.generate_tangents()
-	var mesh := st.commit()
-	mesh.surface_set_material(0, get_material(PROP_MATERIAL.get(PropCatalog.get_material(id), &"concrete")))
-	_mesh_cache[key] = mesh
+		mesh = _mesh_cache[key]
+	else:
+		_mesh_cache[key] = mesh
+	_lock.unlock()
 	return mesh
 
 
+## Cheap single collision shape (box, upright cylinder for poles / cans / trunks, lying cylinder
+## for tyres / logs). Place it with get_collision_transform(id).
 func get_collision_shape(id: StringName) -> Shape3D:
-	if _shape_cache.has(id):
-		return _shape_cache[id]
-	var box := BoxShape3D.new()
-	box.size = PropCatalog.get_size(id).max(Vector3(0.05, 0.05, 0.05))
-	_shape_cache[id] = box
-	return box
+	_lock.lock()
+	var s: Variant = _shape_cache.get(id)
+	if s == null:
+		s = PropMeshes.make_shape(id)
+		_shape_cache[id] = s
+	_lock.unlock()
+	return s
 
 
 ## Local transform of the collision shape relative to the prop pivot (bottom centre).
 func get_collision_transform(id: StringName) -> Transform3D:
-	return Transform3D(Basis(), Vector3(0, PropCatalog.get_size(id).y * 0.5, 0))
+	return PropMeshes.shape_transform(id)
+
+
+## Compound collision [{shape: Shape3D, transform: Transform3D}] relative to the pivot, for props a
+## single shape fits badly (traffic-light / street-lamp arms, power-pole crossarm, billboard, bus stop).
+## Equals [{get_collision_shape, get_collision_transform}] for every other id.
+func get_collision_shapes(id: StringName) -> Array[Dictionary]:
+	_lock.lock()
+	var hit: Variant = _shapes_cache.get(id)
+	if hit == null:
+		hit = PropMeshes.make_shapes(id)
+		_shapes_cache[id] = hit
+	_lock.unlock()
+	var out: Array[Dictionary] = []
+	for d: Dictionary in hit:
+		out.append(d.duplicate())
+	return out
 
 
 # =====================================================================================
 # Materials
 # =====================================================================================
+## Contract material (ARCHITECTURE §7 id) — a shared ShaderMaterial; do not modify it, use
+## get_tinted_material() for a colour variant. Unknown ids get a plain StandardMaterial3D.
 func get_material(id: StringName) -> Material:
-	if _mat_cache.has(id):
-		return _mat_cache[id]
-	var m := StandardMaterial3D.new()
-	var c: Color = MATERIAL_COLORS.get(id, Color(0.6, 0.6, 0.6))
-	m.albedo_color = c
-	m.roughness = 0.85
-	if c.a < 0.99:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.roughness = 0.05
-		m.metallic = 0.3
-	if id == &"headlight" or id == &"taillight":
-		m.emission_enabled = true
-		m.emission = c
-		m.emission_energy_multiplier = 2.0
-	_mat_cache[id] = m
+	var lib := _lib()
+	if lib.has(id):
+		return lib.get_mat(id)
+	_lock.lock()
+	var m: Variant = _mat_cache.get(id)
+	if m == null:
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = MATERIAL_COLORS.get(id, Color(0.6, 0.6, 0.6))
+		sm.roughness = 0.85
+		m = sm
+		_mat_cache[id] = m
+	_lock.unlock()
+	return m
+
+
+## Material `id` with its base colour multiplied by `tint` (cached per id + tint, kept in sync with
+## the quality preset). MAIN THREAD. Replaces duplicating get_material() + albedo_color.
+func get_tinted_material(id: StringName, tint: Color) -> Material:
+	var key := "%s|%s" % [id, tint.to_html(true)]
+	var hit: Variant = _tint_cache.get(key)
+	if hit != null:
+		return hit
+	var lib := _lib()
+	var m: Material
+	if lib.has(id):
+		m = lib.make_tinted(id, tint)
+	else:
+		var sm := (get_material(id) as StandardMaterial3D).duplicate() as StandardMaterial3D
+		var c := sm.albedo_color
+		sm.albedo_color = Color(c.r * tint.r, c.g * tint.g, c.b * tint.b, c.a * tint.a)
+		m = sm
+	_tint_cache[key] = m
 	return m
 
 
@@ -118,124 +242,14 @@ func get_material(id: StringName) -> Material:
 ##   window_transforms: Array[Transform3D] (pane centre, +Z = outward normal),
 ##   door_transform: Transform3D (door opening centre at ground, +Z outward),
 ##   basement_hatch: Transform3D, interior_slots: Array[{transform, room, size:Vector2}], aabb: AABB
+## Agent 3 additions: foundation_collider {shape, transform}; interior_walls (ArrayMesh or null:
+##   partitions with door gaps, stair flights + railings; their colliders are IN wall_colliders);
+##   lod_mesh (one-surface far LOD); extras: Array[{mesh, transform, colliders, hide_at_stage, aabb}]
+##   (price pylon, roof mast / water tank; colliders also IN wall_colliders);
+##   basement_hatch_top (hatch on the ground floor); interior_slots[i].floor (floor index).
+## Thread-safe (ChunkPlanner calls it on worker threads).
 func build_building(spec: Dictionary) -> Dictionary:
-	var fp: Vector2 = spec.get("footprint", Vector2(10, 10))
-	var floors: int = maxi(int(spec.get("floors", 1)), 1)
-	var fh: float = float(spec.get("floor_height", 3.0))
-	var has_basement: bool = bool(spec.get("has_basement", false))
-	var construction: int = int(spec.get("construction", GameConst.Construction.WOOD_FRAME))
-	var h := floors * fh
-	var t := 0.25
-	var base_y := 0.3
-	var door_w := 1.4
-	var door_h := 2.3
-	var hx := fp.x * 0.5
-	var hz := fp.y * 0.5
-	var out := {
-		"wall_colliders": [], "roof_colliders": [], "floor_colliders": [], "basement_colliders": [],
-		"window_transforms": [], "interior_slots": [],
-	}
-	# ---- walls (front wall split around the door) ----
-	var st := _begin()
-	var wall_boxes: Array = [
-		[Vector3(0, base_y + h * 0.5, -hz + t * 0.5), Vector3(fp.x, h, t)],                 # back
-		[Vector3(-hx + t * 0.5, base_y + h * 0.5, 0), Vector3(t, h, fp.y)],                 # left
-		[Vector3(hx - t * 0.5, base_y + h * 0.5, 0), Vector3(t, h, fp.y)],                  # right
-	]
-	var side_w := (fp.x - door_w) * 0.5
-	wall_boxes.append([Vector3(-hx + side_w * 0.5, base_y + h * 0.5, hz - t * 0.5), Vector3(side_w, h, t)])
-	wall_boxes.append([Vector3(hx - side_w * 0.5, base_y + h * 0.5, hz - t * 0.5), Vector3(side_w, h, t)])
-	wall_boxes.append([Vector3(0, base_y + door_h + (h - door_h) * 0.5, hz - t * 0.5), Vector3(door_w, h - door_h, t)])
-	for wb in wall_boxes:
-		add_box(st, Transform3D(Basis(), wb[0]), wb[1])
-		out["wall_colliders"].append(_box_collider(wb[0], wb[1]))
-	out["walls"] = _commit(st, _wall_material(construction, spec))
-	# ---- windows ----
-	var gst := _begin()
-	for f in floors:
-		var wy := base_y + f * fh + fh * 0.55
-		var nx := maxi(int(fp.x / 3.0), 1)
-		for i in nx:
-			var x := -hx + (i + 0.5) * fp.x / nx
-			if f == 0 and absf(x) < door_w:
-				continue
-			for side in [1.0, -1.0]:
-				var xf := Transform3D(Basis() if side > 0.0 else Basis(Vector3.UP, PI), Vector3(x, wy, side * (hz + 0.03)))
-				add_box(gst, xf, Vector3(1.2, 1.3, 0.04))
-				out["window_transforms"].append(xf)
-		var nz := maxi(int(fp.y / 3.0), 1)
-		for i in nz:
-			var z := -hz + (i + 0.5) * fp.y / nz
-			for side in [1.0, -1.0]:
-				var xf := Transform3D(Basis(Vector3.UP, side * PI * 0.5), Vector3(side * (hx + 0.03), wy, z))
-				add_box(gst, xf, Vector3(1.2, 1.3, 0.04))
-				out["window_transforms"].append(xf)
-	out["windows"] = _commit(gst, get_material(&"glass"))
-	# ---- floors / foundation ----
-	var fst := _begin()
-	for f in floors:
-		var y := base_y + f * fh
-		add_box(fst, Transform3D(Basis(), Vector3(0, y - 0.1, 0)), Vector3(fp.x - t * 2.0, 0.2, fp.y - t * 2.0))
-		out["floor_colliders"].append(_box_collider(Vector3(0, y - 0.1, 0), Vector3(fp.x - t * 2.0, 0.2, fp.y - t * 2.0)))
-	out["floors"] = _commit(fst, get_material(&"floor_wood"))
-	var fo := _begin()
-	add_box(fo, Transform3D(Basis(), Vector3(0, base_y * 0.5 - 0.1, 0)), Vector3(fp.x + 0.6, base_y + 0.2, fp.y + 0.6))
-	out["foundation"] = _commit(fo, get_material(&"concrete"))
-	out["foundation_collider"] = _box_collider(Vector3(0, base_y * 0.5 - 0.1, 0), Vector3(fp.x + 0.6, base_y + 0.2, fp.y + 0.6))
-	# ---- roof ----
-	var rst := _begin()
-	var roof_center := Vector3(0, base_y + h + 0.15, 0)
-	add_box(rst, Transform3D(Basis(), roof_center), Vector3(fp.x + 0.4, 0.3, fp.y + 0.4))
-	out["roof_colliders"].append(_box_collider(roof_center, Vector3(fp.x + 0.4, 0.3, fp.y + 0.4)))
-	out["roof"] = _commit(rst, get_material(&"roof_shingle" if construction == GameConst.Construction.WOOD_FRAME else &"roof_metal"))
-	# ---- basement (sealed concrete room below ground, entered by teleport hatch) ----
-	out["basement"] = null
-	if has_basement:
-		var bst := _begin()
-		var by0 := GameConst.BASEMENT_FLOOR_Y
-		var bh := 3.0
-		var bw := minf(fp.x - 1.0, 8.0)
-		var bd := minf(fp.y - 1.0, 8.0)
-		var parts: Array = [
-			[Vector3(0, by0 - 0.15, 0), Vector3(bw, 0.3, bd)],
-			[Vector3(0, by0 + bh + 0.15, 0), Vector3(bw, 0.3, bd)],
-			[Vector3(0, by0 + bh * 0.5, -bd * 0.5), Vector3(bw, bh, 0.3)],
-			[Vector3(0, by0 + bh * 0.5, bd * 0.5), Vector3(bw, bh, 0.3)],
-			[Vector3(-bw * 0.5, by0 + bh * 0.5, 0), Vector3(0.3, bh, bd)],
-			[Vector3(bw * 0.5, by0 + bh * 0.5, 0), Vector3(0.3, bh, bd)],
-		]
-		for p in parts:
-			add_box(bst, Transform3D(Basis(), p[0]), p[1])
-			out["basement_colliders"].append(_box_collider(p[0], p[1]))
-		out["basement"] = _commit(bst, get_material(&"concrete"))
-		out["basement_hatch"] = Transform3D(Basis(), Vector3(0, by0 + 0.1, 0))
-	# ---- door / rooms ----
-	out["door_transform"] = Transform3D(Basis(), Vector3(0, base_y, hz))
-	var rooms := 2 if fp.x < 12.0 else 3
-	var room_names: Array[StringName] = [&"living", &"kitchen", &"bedroom"]
-	if String(spec.get("style", "house")) in ["office_tower", "apartment"]:
-		room_names = [&"office", &"office", &"living"]
-	elif String(spec.get("style", "")) in ["shop", "gas_station"]:
-		room_names = [&"shop", &"storage", &"shop"]
-	for r in rooms:
-		var rw := (fp.x - t * 2.0) / rooms
-		var cx := -hx + t + rw * (r + 0.5)
-		out["interior_slots"].append({"transform": Transform3D(Basis(), Vector3(cx, base_y, 0)), "room": room_names[r % room_names.size()], "size": Vector2(rw - 0.4, fp.y - t * 2.0 - 0.4)})
-	out["aabb"] = AABB(Vector3(-hx, GameConst.BASEMENT_FLOOR_Y if has_basement else 0.0, -hz), Vector3(fp.x, base_y + h + 0.5 - (GameConst.BASEMENT_FLOOR_Y if has_basement else 0.0), fp.y))
-	return out
-
-
-func _wall_material(construction: int, spec: Dictionary) -> Material:
-	match construction:
-		GameConst.Construction.BRICK:
-			return get_material(&"brick_red")
-		GameConst.Construction.STEEL_CONCRETE:
-			return get_material(&"concrete")
-		GameConst.Construction.METAL_SHED:
-			return get_material(&"roof_metal")
-	var m := get_material(&"siding_white").duplicate() as StandardMaterial3D
-	m.albedo_color = spec.get("color", m.albedo_color)
-	return m
+	return BuildingBuilder.new().generate(spec, _mats())
 
 
 # =====================================================================================
@@ -260,60 +274,43 @@ func get_vehicle_types() -> Array[StringName]:
 ##   wheel_positions [FL, FR, RL, RR], wheel_radius, headlight_positions, taillight_positions,
 ##   wiper_pivots, driver_head (first-person camera), exit_left (local), collision (Shape3D),
 ##   collision_transform, mass, dimensions. Front = +Z, origin = centre of mass (≈ 0.55 m above ground).
+## Agent 3 additions: steering_wheel_pos (rim centre), light_surfaces (material keys of the lamp
+##   surfaces: v_head / v_tail / v_bar, driven by the instance uniforms lights_on / brake_on /
+##   siren_on), wrecked (bool). Paint is vertex colour on a shared clear-coat material, so each
+##   colour is its own mesh (cached per type + colour).
 func build_vehicle(type: StringName, color: Color) -> Dictionary:
-	var dim: Vector3 = VEHICLE_DIMENSIONS.get(type, VEHICLE_DIMENSIONS[&"sedan"])
-	var wheel_r := 0.36 if type != &"bus" else 0.55
-	var ground_to_origin := 0.55
-	var paint := get_material(&"car_paint").duplicate() as StandardMaterial3D
-	paint.albedo_color = color
-	paint.roughness = 0.35
-	paint.metallic = 0.5
-	var st := _begin()
-	var lower_h := dim.y * 0.45
-	add_box(st, Transform3D(Basis(), Vector3(0, -ground_to_origin + wheel_r * 0.6 + lower_h * 0.5, 0)), Vector3(dim.x, lower_h, dim.z))
-	var cabin_len := dim.z * (0.5 if type != &"bus" and type != &"van" else 0.92)
-	var cabin_h := dim.y - lower_h - wheel_r * 0.6
-	var cabin_y := -ground_to_origin + wheel_r * 0.6 + lower_h + cabin_h * 0.5
-	add_box(st, Transform3D(Basis(), Vector3(0, cabin_y, -dim.z * 0.05)), Vector3(dim.x * 0.9, cabin_h, cabin_len))
-	var body := _commit(st, paint)
-	var gst := _begin()
-	add_box(gst, Transform3D(Basis(), Vector3(0, cabin_y + 0.05, -dim.z * 0.05)), Vector3(dim.x * 0.92, cabin_h * 0.7, cabin_len * 1.02))
-	var glass := _commit(gst, get_material(&"glass"))
-	var wst := SurfaceTool.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = wheel_r
-	cyl.bottom_radius = wheel_r
-	cyl.height = 0.25
-	cyl.radial_segments = 16
-	wst.append_from(cyl, 0, Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3.ZERO))
-	var wheel := wst.commit()
-	wheel.surface_set_material(0, get_material(&"rubber"))
-	var ist := _begin()
-	add_box(ist, Transform3D(Basis(), Vector3(-dim.x * 0.22, cabin_y - cabin_h * 0.3, 0)), Vector3(0.5, 0.5, 0.5))
-	add_box(ist, Transform3D(Basis(), Vector3(dim.x * 0.22, cabin_y - cabin_h * 0.3, 0)), Vector3(0.5, 0.5, 0.5))
-	var interior := _commit(ist, get_material(&"fabric"))
-	var wpst := _begin()
-	add_box(wpst, Transform3D(Basis(), Vector3(0.0, 0.0, 0.0) + Vector3(0.25, 0, 0)), Vector3(0.5, 0.02, 0.02))
-	var wiper := _commit(wpst, get_material(&"rubber"))
-	var wy := -ground_to_origin + wheel_r
-	var wx := dim.x * 0.5 - 0.15
-	var wz := dim.z * 0.5 - wheel_r - 0.35
-	var coll := BoxShape3D.new()
-	coll.size = Vector3(dim.x, dim.y - wheel_r * 0.6, dim.z)
-	return {
-		"body": body, "glass": glass, "wheel": wheel, "interior": interior, "wiper": wiper,
-		"wheel_positions": [Vector3(wx, wy, wz), Vector3(-wx, wy, wz), Vector3(wx, wy, -wz), Vector3(-wx, wy, -wz)],
-		"wheel_radius": wheel_r,
-		"headlight_positions": [Vector3(dim.x * 0.35, 0.0, dim.z * 0.5), Vector3(-dim.x * 0.35, 0.0, dim.z * 0.5)],
-		"taillight_positions": [Vector3(dim.x * 0.35, 0.05, -dim.z * 0.5), Vector3(-dim.x * 0.35, 0.05, -dim.z * 0.5)],
-		"wiper_pivots": [Vector3(0.1, cabin_y - cabin_h * 0.35, cabin_len * 0.5 - dim.z * 0.05), Vector3(-0.6, cabin_y - cabin_h * 0.35, cabin_len * 0.5 - dim.z * 0.05)],
-		"driver_head": Vector3(dim.x * 0.22, cabin_y + 0.15, 0.0),
-		"exit_left": Vector3(dim.x * 0.5 + 0.9, -ground_to_origin + 0.1, 0.0),
-		"collision": coll,
-		"collision_transform": Transform3D(Basis(), Vector3(0, -ground_to_origin + wheel_r * 0.6 + coll.size.y * 0.5, 0)),
-		"mass": VEHICLE_MASS.get(type, 1400.0),
-		"dimensions": dim,
-	}
+	return _vehicle(type, color, false)
+
+
+## Burnt-out / crushed version of build_vehicle(type, color): same keys, scorched + crumpled body,
+## lowered roof, "glass" = empty mesh (all panes gone), "wrecked" = true.
+func build_vehicle_wreck(type: StringName, color: Color) -> Dictionary:
+	return _vehicle(type, color, true)
+
+
+func _vehicle(type: StringName, color: Color, wreck: bool) -> Dictionary:
+	var key := "%s:%s:%d" % [type, color.to_html(true), int(wreck)]
+	_lock.lock()
+	var hit: Variant = _vehicle_cache.get(key)
+	_lock.unlock()
+	if hit != null:
+		return (hit as Dictionary).duplicate(true)
+	var vb := VehicleBuilder.new()
+	vb.make(type, color, wreck)
+	var d := vb.build(_mats())
+	_lock.lock()
+	if not wreck:
+		# glass / wheels / cabin / wipers do not depend on the paint: one copy per type
+		var shared: Variant = _vehicle_parts.get(type)
+		if shared == null:
+			_vehicle_parts[type] = {"glass": d["glass"], "wheel": d["wheel"], "interior": d["interior"], "wiper": d["wiper"]}
+		else:
+			d.merge(shared as Dictionary, true)
+	if _vehicle_cache.size() >= MAX_VEHICLE_CACHE:
+		_vehicle_cache.erase(_vehicle_cache.keys()[0])
+	_vehicle_cache[key] = d
+	_lock.unlock()
+	return d.duplicate(true)
 
 
 # =====================================================================================
@@ -322,40 +319,21 @@ func build_vehicle(type: StringName, color: Color) -> Dictionary:
 ## Returns {parts: {head, torso, pelvis, upper_arm, lower_arm, upper_leg, lower_leg, hand, foot}: Mesh,
 ##   joints: {neck, shoulder_l, shoulder_r, elbow, hip_l, hip_r, knee} (local offsets), height: float,
 ##   materials: {skin, shirt, pants}}. Feet at origin, facing −Z. Limb meshes hang down from their joint (pivot at top).
+## Agent 3 additions: materials.hair, colors {skin, shirt, pants, hair, shoes} (sRGB; the meshes are
+##   vertex coloured), style {top, bottom, hair, beard, glasses, female}.
 func build_humanoid(seed_value: int) -> Dictionary:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
-	var skin := get_material(&"skin").duplicate() as StandardMaterial3D
-	skin.albedo_color = Color.from_hsv(0.07, rng.randf_range(0.3, 0.6), rng.randf_range(0.35, 0.9))
-	var shirt := get_material(&"cloth").duplicate() as StandardMaterial3D
-	shirt.albedo_color = Color.from_hsv(rng.randf(), rng.randf_range(0.3, 0.8), rng.randf_range(0.3, 0.9))
-	var pants := get_material(&"cloth").duplicate() as StandardMaterial3D
-	pants.albedo_color = Color.from_hsv(rng.randf_range(0.55, 0.7), rng.randf_range(0.2, 0.6), rng.randf_range(0.15, 0.5))
-	var height := rng.randf_range(1.6, 1.9)
-	var s := height / 1.75
-	var parts := {
-		"head": _box_mesh(Vector3(0.2, 0.24, 0.22) * s, Vector3(0, 0.12 * s, 0), skin),
-		"torso": _box_mesh(Vector3(0.38, 0.55, 0.22) * s, Vector3(0, 0.275 * s, 0), shirt),
-		"pelvis": _box_mesh(Vector3(0.34, 0.18, 0.2) * s, Vector3(0, 0.09 * s, 0), pants),
-		"upper_arm": _box_mesh(Vector3(0.1, 0.3, 0.1) * s, Vector3(0, -0.15 * s, 0), shirt),
-		"lower_arm": _box_mesh(Vector3(0.08, 0.28, 0.08) * s, Vector3(0, -0.14 * s, 0), skin),
-		"upper_leg": _box_mesh(Vector3(0.14, 0.42, 0.14) * s, Vector3(0, -0.21 * s, 0), pants),
-		"lower_leg": _box_mesh(Vector3(0.11, 0.42, 0.11) * s, Vector3(0, -0.21 * s, 0), pants),
-		"hand": _box_mesh(Vector3(0.07, 0.09, 0.04) * s, Vector3(0, -0.045 * s, 0), skin),
-		"foot": _box_mesh(Vector3(0.1, 0.07, 0.24) * s, Vector3(0, -0.035 * s, -0.05 * s), get_material(&"rubber")),
-	}
-	return {
-		"parts": parts,
-		"joints": {
-			"pelvis": Vector3(0, 0.92, 0) * s, "neck": Vector3(0, 1.47, 0) * s,
-			"shoulder_l": Vector3(-0.24, 1.42, 0) * s, "shoulder_r": Vector3(0.24, 1.42, 0) * s,
-			"hip_l": Vector3(-0.1, 0.9, 0) * s, "hip_r": Vector3(0.1, 0.9, 0) * s,
-			"elbow": Vector3(0, -0.3, 0) * s, "knee": Vector3(0, -0.42, 0) * s,
-			"wrist": Vector3(0, -0.28, 0) * s, "ankle": Vector3(0, -0.42, 0) * s,
-		},
-		"height": height,
-		"materials": {"skin": skin, "shirt": shirt, "pants": pants},
-	}
+	_lock.lock()
+	var hit: Variant = _human_cache.get(seed_value)
+	_lock.unlock()
+	if hit != null:
+		return (hit as Dictionary).duplicate(true)
+	var d := HumanoidBuilder.new().generate(seed_value, _mats())
+	_lock.lock()
+	if _human_cache.size() >= MAX_HUMANOID_CACHE:
+		_human_cache.erase(_human_cache.keys()[0])
+	_human_cache[seed_value] = d
+	_lock.unlock()
+	return d.duplicate(true)
 
 
 # =====================================================================================

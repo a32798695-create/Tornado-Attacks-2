@@ -21,6 +21,8 @@ uniform float roughness : hint_range(0.0, 1.0) = 0.85;
 uniform float metallic : hint_range(0.0, 1.0) = 0.0;
 uniform float specular : hint_range(0.0, 1.0) = 0.5;
 uniform float normal_strength = 1.0;
+// strength of the noise normal (plaster / grain relief); low for smooth painted boards
+uniform float detail_normal = 0.5;
 uniform float wet_response = 1.0;
 uniform float world_uv = 0.0;
 uniform float rust = 0.0;
@@ -137,7 +139,7 @@ void fragment() {
 	float hy = pattern(p + vec2(0.0, e)).x;
 	vec2 g = vec2(hx - pt.x, hy - pt.x) / e * 0.01 * fade;
 	vec3 nm = texture(normal_tex, p * detail_scale).rgb * 2.0 - 1.0;
-	nm.xy = nm.xy * 0.5 - vec2(g.x, -g.y) * normal_strength;
+	nm.xy = nm.xy * detail_normal - vec2(g.x, -g.y) * normal_strength;
 	NORMAL_MAP = normalize(vec3(nm.xy, 1.0)) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = 1.0;
 #endif

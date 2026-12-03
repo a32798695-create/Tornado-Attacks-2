@@ -13,6 +13,9 @@ const FALL_LIMIT_Y := -25.0
 const INITIAL_SPAWNS_PER_TICK := 3
 const INITIAL_MAX_TICKS := 20
 const LOCAL_INTERVAL := 2.0
+const VIEW_SPAWN_COOLDOWN := 5.0
+## Out-of-view cars at least this far away may be recycled to feed traffic into the view.
+const VIEW_RECYCLE_MIN_DIST := 80.0
 const SPAWN_CLEAR_MASK := GameConst.LAYER_BUILDING | GameConst.LAYER_PROP | GameConst.LAYER_VEHICLE | GameConst.LAYER_PLAYER | GameConst.LAYER_NPC | GameConst.LAYER_DEBRIS
 const TYPES: Array[StringName] = [&"sedan", &"hatchback", &"suv", &"pickup", &"van", &"bus", &"police"]
 const TYPE_WEIGHTS: Array[float] = [34.0, 20.0, 20.0, 10.0, 8.0, 3.0, 3.0]
@@ -33,6 +36,11 @@ const PAINT: Array[Color] = [
 ## spawned 70–120 m up the nearest road (out of view), heading toward the focus.
 @export var local_min: int = 4
 @export var local_radius: float = 100.0
+## Calm / warning phases: when fewer AI cars than this are inside the camera view (within
+## `view_radius`, i.e. on the streets the player actually sees), one is spawned 45–95 m up the
+## road in front of the camera, out of view, so traffic keeps crossing the picture.
+@export var view_min: int = 2
+@export var view_radius: float = 70.0
 @export var spawn_radius_max: float = 260.0
 @export var despawn_radius: float = 320.0
 @export var avoid_view: bool = true
@@ -52,6 +60,7 @@ var _maint: float = 0.0
 var _initial_done: bool = false
 var _initial_ticks: int = 0
 var _local_timer: float = 2.0
+var _view_cd: float = 0.0
 
 
 func _ready() -> void:
@@ -150,13 +159,24 @@ func _maintain() -> void:
 		return
 	if _initial_done:
 		_local_timer -= MAINTENANCE_INTERVAL
+		_view_cd -= MAINTENANCE_INTERVAL
 		if _local_timer <= 0.0:
 			_local_timer = LOCAL_INTERVAL
-			if _count_near(focus, local_radius) < local_min:
+			var want_view := cam != null and _view_cd <= 0.0 \
+					and Disaster.phase <= GameConst.DisasterPhase.TORNADO_FORMING \
+					and _count_in_view(cam, focus) < view_min
+			if want_view or _count_near(focus, local_radius) < local_min:
+				# at the budget, a far car nobody sees is recycled — only once the new one exists
+				var spare: Node3D = null
 				if _cars.size() >= target_count:
-					_despawn_farthest_unseen(focus, cam)
-				if _cars.size() < target_count:
-					_spawn_upstream(focus, cam)
+					spare = _farthest_unseen(focus, cam, VIEW_RECYCLE_MIN_DIST if want_view else local_radius * 1.5)
+				if (spare != null or _cars.size() < target_count) and _spawn_upstream(focus, cam, want_view):
+					if want_view:
+						_view_cd = VIEW_SPAWN_COOLDOWN
+					if spare != null:
+						_cars.erase(spare)
+						despawned_total += 1
+						spare.queue_free()
 	if _cars.size() >= target_count:
 		return
 	if not _initial_done:
@@ -214,31 +234,37 @@ func _count_near(focus: Vector3, radius: float) -> int:
 	return n
 
 
-func _despawn_farthest_unseen(focus: Vector3, cam: Camera3D) -> void:
+func _count_in_view(cam: Camera3D, focus: Vector3) -> int:
+	var n := 0
+	for c in _cars:
+		if is_instance_valid(c) and c.global_position.distance_to(focus) < view_radius and _in_view(cam, c.global_position):
+			n += 1
+	return n
+
+
+func _farthest_unseen(focus: Vector3, cam: Camera3D, min_dist: float) -> Node3D:
 	var best: Node3D = null
 	var best_d := 0.0
 	for c in _cars:
 		if not is_instance_valid(c):
 			continue
 		var d := c.global_position.distance_to(focus)
-		if d > best_d and d > local_radius * 1.5 and not _in_view(cam, c.global_position):
+		if d > best_d and d > min_dist and not _in_view(cam, c.global_position):
 			best_d = d
 			best = c
-	if best != null:
-		_cars.erase(best)
-		despawned_total += 1
-		best.queue_free()
+	return best
 
 
-## Spawns a car 70–120 m up a road next to the focus (half the time the road the camera looks
-## at), driving toward it — it enters the view after a few seconds.
-func _spawn_upstream(focus: Vector3, cam: Camera3D) -> bool:
+## Spawns a car 70–120 m up a road next to the focus (most of the time the road the camera
+## looks at; always, and closer, with `toward_view`), driving toward it — it enters the view
+## after a few seconds.
+func _spawn_upstream(focus: Vector3, cam: Camera3D, toward_view: bool = false) -> bool:
 	var anchor := focus
-	if cam != null and _rng.randf() < 0.6:
+	if cam != null and (toward_view or _rng.randf() < 0.6):
 		var f := -cam.global_basis.z
 		f.y = 0.0
 		if f.length_squared() > 0.01:
-			anchor = focus + f.normalized() * _rng.randf_range(15.0, 45.0)
+			anchor = focus + f.normalized() * (_rng.randf_range(8.0, 30.0) if toward_view else _rng.randf_range(15.0, 45.0))
 	var e := LaneGraph.nearest_edge(anchor)
 	if not e.get("ok", false):
 		return false
@@ -252,7 +278,18 @@ func _spawn_upstream(focus: Vector3, cam: Camera3D) -> bool:
 	var rp: Vector3 = e["road_point"]
 	for attempt in 3:
 		var lane := _rng.randi_range(0, LaneGraph.lane_count(LaneGraph.segment_width(a, b)) - 1)
-		var spot := rp - dir * _rng.randf_range(70.0, 120.0) + LaneGraph.right_of(dir) * LaneGraph.lane_offset(lane)
+		var back := _rng.randf_range(70.0, 120.0)
+		if toward_view:
+			# stay on this segment: no junction (where the car could turn away) before the view
+			var room := minf((rp - LaneGraph.edge_points(a, b, lane)[0]).dot(dir) - 6.0, 95.0)
+			back = _rng.randf_range(maxf(22.0, room - 35.0), room)
+			if room < 22.0:
+				var t := a
+				a = b
+				b = t
+				dir = -dir
+				continue
+		var spot := rp - dir * back + LaneGraph.right_of(dir) * LaneGraph.lane_offset(lane)
 		var e2 := LaneGraph.nearest_edge(spot, dir)
 		if not e2.get("ok", false) or absf(LaneGraph.edge_dir(e2["a"], e2["b"]).dot(dir)) < 0.9:
 			continue

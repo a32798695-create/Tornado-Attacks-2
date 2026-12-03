@@ -30,7 +30,7 @@ const DERIVED := {
 	&"canopy_white": [&"metal_painted", Color(2.8, 2.3, 2.6)],
 	&"canopy_red": [&"metal_painted", Color(2.6, 0.5, 0.5)],
 }
-## Fallback colours when a base material is not a BaseMaterial3D (shader material from Agent 3).
+## Fallback colours when neither Assets nor a BaseMaterial3D base can provide the tinted material.
 const DERIVED_FALLBACK := {
 	&"marking_yellow": Color(0.95, 0.75, 0.15), &"gravel": Color(0.5, 0.46, 0.4),
 	&"soil": Color(0.28, 0.2, 0.13), &"crop_wheat": Color(0.68, 0.6, 0.25),
@@ -75,7 +75,12 @@ static func warmup_materials() -> void:
 			continue
 		var base: Material = _materials.get(DERIVED[id][0])
 		var tint: Color = DERIVED[id][1]
-		if base is BaseMaterial3D:
+		# Agent 3's base materials are shaders: let Assets tint them so the derived surfaces keep
+		# their texture, wetness and quality settings.
+		var tinted := Assets.get_tinted_material(DERIVED[id][0], tint)
+		if tinted != null:
+			_materials[id] = tinted
+		elif base is BaseMaterial3D:
 			var m := (base as BaseMaterial3D).duplicate() as BaseMaterial3D
 			var c := (base as BaseMaterial3D).albedo_color
 			m.albedo_color = Color(minf(c.r * tint.r, 1.0), minf(c.g * tint.g, 1.0), minf(c.b * tint.b, 1.0), c.a)

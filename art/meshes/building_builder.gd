@@ -675,21 +675,22 @@ func _profile_roof(prof: PackedVector2Array, half_len: float, along_z: bool, eav
 	pe[n - 1] = pn - dn * (eave / maxf(-dn.x, 0.2))
 	var l0 := -half_len - rake
 	var l1 := half_len + rake
-	# local frame: x = along the ridge, z = across (profile x), y up
+	# local frame: x = along the ridge, z = across (profile x), y up; quads wound CCW around
+	# their outward normal (shingles face up, the soffit below faces down)
 	var v_acc := 0.0
 	for i in n - 1:
 		var a := pe[i]
 		var c := pe[i + 1]
 		var seg := a.distance_to(c)
 		_use(rb, key, rcol)
-		if a.x < c.x:
+		if a.x > c.x:
 			b.quad_uv(Vector3(l0, a.y, a.x), Vector3(l1, a.y, a.x), Vector3(l1, c.y, c.x), Vector3(l0, c.y, c.x), Vector2(l0, v_acc), Vector2(l1, v_acc), Vector2(l1, v_acc + seg), Vector2(l0, v_acc + seg))
 		else:
 			b.quad_uv(Vector3(l1, a.y, a.x), Vector3(l0, a.y, a.x), Vector3(l0, c.y, c.x), Vector3(l1, c.y, c.x), Vector2(l1, v_acc), Vector2(l0, v_acc), Vector2(l0, v_acc + seg), Vector2(l1, v_acc + seg))
 		v_acc += seg
 		_use(rb, &"vc_paint", trim.darkened(0.05))
 		var off := Vector3(0.0, -0.14, 0.0)
-		if a.x < c.x:
+		if a.x > c.x:
 			b.quad(Vector3(l1, a.y, a.x) + off, Vector3(l0, a.y, a.x) + off, Vector3(l0, c.y, c.x) + off, Vector3(l1, c.y, c.x) + off)
 		else:
 			b.quad(Vector3(l0, a.y, a.x) + off, Vector3(l1, a.y, a.x) + off, Vector3(l1, c.y, c.x) + off, Vector3(l0, c.y, c.x) + off)

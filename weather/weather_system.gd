@@ -385,8 +385,11 @@ func _compute_targets() -> void:
 				hail_t = 1.0
 			elif Disaster.phase == GameConst.DisasterPhase.TORNADO_ACTIVE and Disaster.phase_time < 8.0:
 				hail_t = 1.0 - Disaster.phase_time / 8.0
-			var wind_speed := lerpf(2.8, 18.0, build) + 5.5 * formation
-			var gusts := lerpf(0.9, 8.0, build) + 4.0 * formation
+			# Street-level storm wind: strong enough to stagger the player (GameConst.STAGGER_WIND_SPEED)
+			# most of the time, but only the strongest gust fronts and the tornado's own inflow
+			# reach the knockdown speed, so the player can still fight their way to a shelter.
+			var wind_speed := lerpf(2.8, 14.0, build) + 4.0 * formation
+			var gusts := lerpf(0.9, 6.0, build) + 2.5 * formation
 			_set_targets(0.8 * s + 0.2 * formation, s, rain_t, hail_t, 0.55 * s + 0.35 * formation,
 					0.25 * s + 0.75 * formation, 0.0, 1.0 - s, lerpf(0.38, 0.97, s), 0.0,
 					clampf((st - 3.0) / 20.0, 0.0, 1.0), wind_speed, gusts)
@@ -399,7 +402,7 @@ func _compute_targets() -> void:
 		GameConst.DisasterPhase.DISSIPATING:
 			_set_targets(lerpf(1.0, 0.6, pr), lerpf(1.0, 0.85, pr), lerpf(0.95, 0.45, pr), 0.0, lerpf(0.9, 0.4, pr),
 					lerpf(1.0, 0.3, pr), pr * 0.5, pr * 0.1, lerpf(0.97, 0.9, pr), pr * 0.5, 1.0,
-					lerpf(24.0, 12.0, pr), lerpf(12.0, 5.0, pr))
+					lerpf(18.0, 10.0, pr), lerpf(8.5, 4.0, pr))
 			_configure_lightning(true, 2.5, 6.0, 0.5, 0.55, 0.04)
 		_:
 			_set_targets(0.45, 0.75, 0.25, 0.0, 0.15, 0.1, 1.0, 0.35, 0.85, 1.0, 1.0, 8.0, 3.0)

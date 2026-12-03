@@ -90,10 +90,15 @@ func brick_chunk() -> void:
 	c(&"vc_rough", Color(0.62, 0.6, 0.56))
 	bx(Vector3(0.0, 0.14, 0.0), Vector3(0.4, 0.26, 0.34))
 	for course in 4:
+		if lod >= 1:
+			var sh := 0.94 + 0.08 * float(course % 2)
+			c(&"vc_rough", Color(col.r * sh, col.g * sh, col.b * sh))
+			bx(Vector3(0.0, 0.035 + 0.075 * float(course), 0.0), Vector3(0.44, 0.065, 0.32))
+			continue
 		var off := 0.11 if course % 2 == 1 else 0.0
 		for row in 2:
 			for k in 2:
-				if lod == 0 and rng.randf() < 0.22 and course > 1:
+				if rng.randf() < 0.22 and course > 1:
 					continue
 				var x := -0.11 + 0.225 * float(k) + off - (0.11 if off > 0.0 and k == 1 else 0.0)
 				var shade := rng.randf_range(0.85, 1.12)

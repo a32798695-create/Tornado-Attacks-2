@@ -546,7 +546,9 @@ func _interior() -> void:
 	var sy := driver_head.y - 0.72
 	var seat_z := driver_head.z - 0.1
 	c(&"vc_fabric", seat_col)
-	var front_x: Array[float] = [driver_head.x, -driver_head.x] if type != &"bus" else [driver_head.x]
+	var front_x: Array[float] = [driver_head.x]
+	if type != &"bus":
+		front_x.append(-driver_head.x)
 	for x in front_x:
 		_seat(Vector3(x, sy, seat_z), 0.5)
 	if type == &"bus":

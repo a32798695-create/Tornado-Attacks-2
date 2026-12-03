@@ -19,6 +19,14 @@ var _ev := {"panicked": 0, "ragdolled": 0, "died": 0, "screams": 0, "horns": 0, 
 var _peak_in_view: int = 0
 var _peak_cars_in_view: int = 0
 var _shot_done: bool = false
+# AI cars seen inside the camera view (≤ 70 m), sampled every 0.25 s: ids per 2 s window and
+# how often at least one is in the picture (window and whole calm phase).
+var _view_sample_timer: float = 0.0
+var _seen_cars := {}
+var _win_samples: int = 0
+var _win_hits: int = 0
+var _calm_samples: int = 0
+var _calm_hits: int = 0
 var _vortex: Node3D = null
 
 
@@ -69,14 +77,59 @@ func _physics_process(delta: float) -> void:
 		_spawn_vortex()
 	if _vortex != null and is_instance_valid(GameState.player) and GameState.player.get("health") != null:
 		GameState.player.set(&"health", 100.0)
+	_view_sample_timer -= delta
+	if _view_sample_timer <= 0.0:
+		_view_sample_timer = 0.25
+		_sample_view_cars()
 	_log_timer -= delta
 	if _log_timer <= 0.0:
 		_log_timer = 2.0
 		_report()
-	# `-- --screenshot=/abs.png --frames=99999 --shot_at=<game seconds>`: capture at a game time
+	# `-- --screenshot=/abs.png --frames=99999 --shot_at=<game seconds>`: capture at a game time;
+	# with `--shot_wait_car` it waits (≤ 8 s more) for a driven car crossing the middle of the view.
 	if not _shot_done and GameState.debug_args.has("shot_at") and _t >= float(GameState.debug_args["shot_at"]):
-		_shot_done = true
-		_capture(String(GameState.debug_args.get("screenshot", "")))
+		var late := _t >= float(GameState.debug_args["shot_at"]) + 8.0
+		if not GameState.debug_args.has("shot_wait_car") or late or _car_mid_view():
+			_shot_done = true
+			print("RUN_LOG shot t=%.1f car_in_frame=%s" % [_t, _car_mid_view()])
+			_capture(String(GameState.debug_args.get("screenshot", "")))
+
+
+func _car_mid_view() -> bool:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or not is_instance_valid(GameState.focus_node):
+		return false
+	var w := get_viewport().get_visible_rect().size.x
+	for n in get_tree().get_nodes_in_group(GameConst.GROUP_VEHICLE):
+		var v := n as Node3D
+		if v == null or v.get_node_or_null(^"AIDriver") == null:
+			continue
+		var p := v.global_position + Vector3.UP
+		if p.distance_to(GameState.focus_node.global_position) < 45.0 and cam.is_position_in_frustum(p):
+			var x := cam.unproject_position(p).x
+			if x > w * 0.2 and x < w * 0.8:
+				return true
+	return false
+
+
+func _sample_view_cars() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or not is_instance_valid(GameState.focus_node):
+		return
+	var focus := GameState.focus_node.global_position
+	var hit := false
+	for n in get_tree().get_nodes_in_group(GameConst.GROUP_VEHICLE):
+		var v := n as Node3D
+		if v == null or v.get_node_or_null(^"AIDriver") == null:
+			continue
+		if v.global_position.distance_to(focus) < 70.0 and cam.is_position_in_frustum(v.global_position):
+			_seen_cars[v.get_instance_id()] = true
+			hit = true
+	_win_samples += 1
+	_win_hits += 1 if hit else 0
+	if Disaster.phase == GameConst.DisasterPhase.CALM:
+		_calm_samples += 1
+		_calm_hits += 1 if hit else 0
 
 
 func _capture(path: String) -> void:
@@ -136,7 +189,7 @@ func _report() -> void:
 		modes[m] = int(modes.get(m, 0)) + 1
 		if v.linear_velocity.length() > 2.0:
 			moving += 1
-		if cam != null and v.global_position.distance_to(focus) < 150.0 and cam.is_position_in_frustum(v.global_position):
+		if cam != null and v.global_position.distance_to(focus) < 70.0 and cam.is_position_in_frustum(v.global_position):
 			cars_view += 1
 	_peak_in_view = maxi(_peak_in_view, in_view)
 	_peak_cars_in_view = maxi(_peak_cars_in_view, cars_view)
@@ -150,8 +203,12 @@ func _report() -> void:
 		_t, Disaster.phase, Settings.preset, int(ns.get("target", -1)), int(ts.get("target", -1)),
 		int(ns.get("active", 0)), near, in_view, _peak_in_view, cars, moving, cars_view, _peak_cars_in_view, modes,
 		Wind.get_wind(focus + Vector3.UP).length(), src.global_position.distance_to(focus) if src != null else -1.0])
-	print("RUN_LOG   traffic uturns=%d overtakes=%d abandoned=%d spawned=%d despawned=%d" % [int(ts.get("uturns", 0)),
-		int(ts.get("overtakes", 0)), int(ts.get("abandoned", 0)), int(ts.get("spawned", 0)), int(ts.get("despawned", 0))])
+	print("RUN_LOG   traffic uturns=%d overtakes=%d abandoned=%d spawned=%d despawned=%d | cars through view (2 s)=%d coverage=%d%% calm_coverage=%d%%" % [int(ts.get("uturns", 0)),
+		int(ts.get("overtakes", 0)), int(ts.get("abandoned", 0)), int(ts.get("spawned", 0)), int(ts.get("despawned", 0)),
+		_seen_cars.size(), 100 * _win_hits / maxi(_win_samples, 1), 100 * _calm_hits / maxi(_calm_samples, 1)])
+	_seen_cars.clear()
+	_win_samples = 0
+	_win_hits = 0
 	print("RUN_LOG   states=%s ragdolls=%d/%d frozen=%d peak=%d denied=%d knock=%s | ped_ai avg=%.0fus max=%dus | drv_ai avg=%.0fus max=%dus | ev=%s" % [
 		ns.get("states", {}), int(rs.get("active", 0)), int(rs.get("budget", 0)), int(rs.get("frozen", 0)),
 		int(rs.get("peak", 0)), int(rs.get("denied", 0)), ns.get("knock", {}), float(ns.get("ai_avg_us", 0.0)),

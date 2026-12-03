@@ -88,18 +88,9 @@ static func retire_far_bodies(origin: Vector3, min_distance: float, max_count: i
 		var b := cands[int(keys[k].y)]
 		var id := StringName(str(b.get_meta(&"prop_id", "")))
 		if id != &"":
-			Pools.add_remnant(id, b.global_transform, _body_scale(b))
+			Pools.add_remnant(id, b.global_transform, Pools.get_body_scale(b))
 		Pools.release(b)
 	return n
-
-
-static func _body_scale(b: RigidBody3D) -> Vector3:
-	var info: Variant = b.get_meta(&"_pool_info", null)
-	if info is Object:
-		var v: Variant = (info as Object).get(&"scale")
-		if v is Vector3:
-			return v
-	return Vector3.ONE
 
 
 func _focus() -> Vector3:

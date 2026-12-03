@@ -149,6 +149,12 @@ func get_free_slots() -> int:
 	return maxi(get_budget() - _active.size(), 0)
 
 
+## Visual scale a pooled body was spawned with (Vector3.ONE for bodies not owned by the pools).
+func get_body_scale(body: RigidBody3D) -> Vector3:
+	var info := body.get_meta(&"_pool_info", null) as BodyInfo if is_instance_valid(body) else null
+	return info.scale if info != null else Vector3.ONE
+
+
 ## True if a spawn would succeed without recycling a body that is still flying near the focus.
 ## `reserve_ratio` keeps that share of the budget for the tornado (ambient promotion uses 0.25).
 func can_spawn(reserve_ratio: float = 0.0) -> bool:
